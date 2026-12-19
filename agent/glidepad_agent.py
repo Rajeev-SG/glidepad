@@ -633,7 +633,7 @@ async def main():
                 loop.call_soon_threadsafe(ag.cmd, m)
         loop.call_soon_threadsafe(lambda: os._exit(0))  # server went away
     threading.Thread(target=reader, daemon=True).start()
-    out({"ev": "ready", "model": MODEL, "spend_total": round(SPEND.usd, 4), "budget": BUDGET})
+    out({"ev": "ready", "pid": os.getpid(), "model": MODEL, "spend_total": round(SPEND.usd, 4), "budget": BUDGET})
     await ag.supervisor()
 
 if __name__ == "__main__":

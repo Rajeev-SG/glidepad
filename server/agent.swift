@@ -108,6 +108,7 @@ final class AgentHost {
         }
         p.terminationHandler = { [self] _ in
             eventQueue.async {
+                self.killChild()   // never leave an orphaned interpreter behind uv
                 self.proc = nil; self.stdin = nil; self.busy = false; self.paused = false; self.inbuf.removeAll()
                 self.broadcast(["ev": "state", "state": "off"])
             }
@@ -130,6 +131,18 @@ final class AgentHost {
     // can't enforce Stop or its step limit on its own. While it works, and right after a stop or takeover, ping it;
     // if it can't answer within a few seconds, kill it. The next request starts a fresh one.
     private var lastPong = Date(), pingTimer: DispatchSourceTimer?
+    /// The Python interpreter's own pid (from its "ready" event): `uv run` stays as its parent, so killing
+    /// only the Process we launched would leave the stuck interpreter running.
+    private var childPid: pid_t = 0
+    /// Guard against pid reuse: only ever signal a pid that is still a Python interpreter.
+    private func killChild() {
+        guard childPid > 0 else { return }
+        var buf = [CChar](repeating: 0, count: 4096)
+        if proc_pidpath(childPid, &buf, UInt32(buf.count)) > 0, String(cString: buf).lowercased().contains("python") {
+            kill(childPid, SIGKILL)
+        }
+        childPid = 0
+    }
     private func probe(within seconds: Double) {
         guard let p = proc, p.isRunning else { return }
         let sent = Date()
@@ -137,6 +150,7 @@ final class AgentHost {
         eventQueue.asyncAfter(deadline: .now() + seconds) { [self] in
             guard let q = proc, q === p, q.isRunning, lastPong < sent else { return }
             log("agent sidecar unresponsive for \(Int(seconds))s; killing pid \(q.processIdentifier)")
+            killChild()
             kill(q.processIdentifier, SIGKILL)
             broadcast(["ev": "error", "msg": "The agent got stuck and was stopped."])
         }
@@ -162,6 +176,7 @@ final class AgentHost {
         if let op = m["op"] as? String, let id = m["id"] as? Int { perform(op, id, m); return }
         guard let ev = m["ev"] as? String else { return }
         if ev == "pong" { lastPong = Date(); return }
+        if ev == "ready", let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 1, pid != getpid() { childPid = pid }
         if ev == "state", let s = m["state"] as? String {
             busy = ["looking", "thinking", "checking", "acting", "gate"].contains(s)
             if s == "paused" { paused = true } else if s == "idle" || s == "off" { paused = false }
