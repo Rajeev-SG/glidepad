@@ -274,27 +274,45 @@ _SAFE_CALLS = {"scroll", "hscroll", "vscroll", "moveTo", "move", "sleep", "open_
 def _literal_str_ok(node):
     return isinstance(node, _ast.Constant) and isinstance(node.value, str) and not re.search(r"[\r\n]", node.value)
 
+def _num(n):
+    if isinstance(n, _ast.UnaryOp) and isinstance(n.op, (_ast.USub, _ast.UAdd)):
+        n = n.operand
+    return isinstance(n, _ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)
+
 def can_commit(code):
-    """Fail closed: only a script made entirely of known harmless calls (typing text with no newline, scrolling,
-    moving, waiting, opening an app) skips the check. Anything else, including unparsable code, aliasing,
-    mouseDown/keyDown, press, hotkey or a click, counts as able to commit."""
+    """Fail closed: only a script made entirely of known harmless calls skips the check. The callee must be
+    pyautogui.<safe> (or bare open_app / time.sleep), arguments must be plain numbers (or one newline-free
+    string for write). Anything else, including nested calls, names, aliasing or unparsable code, is checked."""
     try:
         tree = _ast.parse(code)
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return True
     for st in tree.body:
         if not (isinstance(st, _ast.Expr) and isinstance(st.value, _ast.Call)):
             return True
         c = st.value; f = c.func
-        name = f.attr if isinstance(f, _ast.Attribute) else f.id if isinstance(f, _ast.Name) else None
-        if name in ("write", "typewrite"):
-            if len(c.args) < 1 or not _literal_str_ok(c.args[0]) or c.keywords and any(k.arg is None for k in c.keywords):
-                return True
-        elif name not in _SAFE_CALLS:
+        if isinstance(f, _ast.Attribute) and isinstance(f.value, _ast.Name) and f.value.id in ("pyautogui", "time"):
+            name, owner = f.attr, f.value.id
+        elif isinstance(f, _ast.Name):
+            name, owner = f.id, None
+        else:
             return True
-        for a in list(c.args) + [k.value for k in c.keywords]:
-            if name not in ("write", "typewrite") and not isinstance(a, (_ast.Constant, _ast.UnaryOp)):
+        if name in ("write", "typewrite") and owner == "pyautogui":
+            if len(c.args) != 1 or not _literal_str_ok(c.args[0]):
                 return True
+            if any(k.arg != "interval" or not _num(k.value) for k in c.keywords):
+                return True
+        elif name == "sleep" and owner in ("time", None):
+            if len(c.args) != 1 or c.keywords or not _num(c.args[0]):
+                return True
+        elif name == "open_app" and owner is None:
+            if len(c.args) != 1 or c.keywords or not (isinstance(c.args[0], _ast.Constant) and isinstance(c.args[0].value, str)):
+                return True
+        elif owner == "pyautogui" and name in ("scroll", "hscroll", "vscroll", "moveTo", "move"):
+            if not all(_num(a) for a in c.args) or any(k.arg is None or not _num(k.value) for k in c.keywords):
+                return True
+        else:
+            return True
     return False
 
 def static_gate(task, intent, code):

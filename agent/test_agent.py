@@ -21,7 +21,7 @@ class Guard(unittest.TestCase):
         # the model left the intent blank: a click must still go to the classifier, typing/opening must not
         self.assertTrue(G.can_commit("pyautogui.click(5,5)"))
         self.assertTrue(G.can_commit("pyautogui.press('return')"))
-        for bad in ("pyautogui.mouseDown();pyautogui.mouseUp()","pyautogui.keyDown('enter')","pyautogui.write('a\\n')","p=pyautogui.click\np()","pyautogui.press('space')","x("):
+        for bad in ("pyautogui.mouseDown();pyautogui.mouseUp()","pyautogui.keyDown('enter')","pyautogui.write('a\\n')","p=pyautogui.click\np()","pyautogui.press('space')","pyautogui.scroll(-pyautogui.click(5,5))","pyautogui.moveTo(pyautogui.click(),1)","pyautogui.write(pyautogui.click() or 'a')","foo.write('a')","x("):
             self.assertTrue(G.can_commit(bad), bad)
         self.assertFalse(G.can_commit("pyautogui.write('hi')\nopen_app('Safari')\npyautogui.scroll(3)"))
     def test_vet(self):
