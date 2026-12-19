@@ -28,6 +28,20 @@ class Guard(unittest.TestCase):
         self.assertEqual(G.vet("import time\npyautogui.click(1,2)"), "")
         for bad in ["import os", "import subprocess", "open('x')", "x.__class__", "eval('1')", "from os import path"]:
             self.assertNotEqual(G.vet(bad), "", bad)
+    def test_no_escape(self):
+        # second-review finding: builtins like __loader__ reached real modules; also frame-walking without underscores
+        for bad in ["__loader__.load_module('posix').system('true')", "__builtins__", "_x = 1",
+                    "g = (i for i in [1])\ng.gi_frame.f_back.f_globals", "'{0.gi_frame}'.format(g)", "str.mro()"]:
+            self.assertNotEqual(G.vet(bad), "", bad)
+        marker = os.path.join(tempfile.mkdtemp(), "pwned")
+        G.BRIDGE = Fake()
+        for code in ["__loader__.load_module('posix').system('touch %s')" % marker,
+                     "[c for c in ().__class__.__base__.__subclasses__()]",
+                     "print(loader)", "print(type(1))"]:
+            out = G.run_script(code, threading.Event(), [])
+            self.assertTrue(out.startswith("ERROR") or "not defined" in out or "Error" in out, (code, out))
+        self.assertFalse(os.path.exists(marker))
+        self.assertIn("3", G.run_script("print(len([1,2,3]))", threading.Event(), []))
 
 class Shim(unittest.TestCase):
     def setUp(self):

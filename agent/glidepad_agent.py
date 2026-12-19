@@ -206,6 +206,14 @@ class Shim:
 
 SAFE_MODULES = {"time"}  # only the interruptible stand-in; no real modules are exposed
 FORBIDDEN_NAMES = {"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr", "delattr", "input", "breakpoint"}
+# Model code only gets these builtins (an allow-list: anything not named here, e.g. __loader__, is simply absent).
+SAFE_BUILTINS = {"abs", "all", "any", "bool", "chr", "dict", "divmod", "enumerate", "filter", "float", "int", "isinstance",
+                 "len", "list", "map", "max", "min", "ord", "pow", "print", "range", "repr", "reversed", "round", "set",
+                 "sorted", "str", "sum", "tuple", "zip", "Exception", "ValueError", "RuntimeError", "KeyError", "IndexError",
+                 "TypeError", "StopIteration"}
+# Attributes that reach frames, code objects or globals without an underscore, plus str.format's attribute traversal.
+FORBIDDEN_ATTRS = {"gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code", "f_globals", "f_locals", "f_back",
+                   "f_builtins", "f_code", "tb_frame", "tb_next", "format", "format_map", "mro"}
 
 def vet(code):
     """Reject anything that isn't plain GUI scripting. A guard rail, not a sandbox."""
@@ -214,9 +222,9 @@ def vet(code):
             bad = [a.name for a in n.names if a.name.split(".")[0] not in SAFE_MODULES | {"pyautogui"}]
         elif isinstance(n, ast.ImportFrom):
             bad = [] if (n.module or "").split(".")[0] in SAFE_MODULES | {"pyautogui"} else [n.module]
-        elif isinstance(n, ast.Attribute) and n.attr.startswith("_"):
+        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in FORBIDDEN_ATTRS):
             bad = [n.attr]
-        elif isinstance(n, ast.Name) and n.id in FORBIDDEN_NAMES:
+        elif isinstance(n, ast.Name) and (n.id in FORBIDDEN_NAMES or n.id.startswith("_")):
             bad = [n.id]
         else:
             bad = []
@@ -248,7 +256,7 @@ def run_script(code, cancel, summary):
         if name == "time": return T
         raise ImportError(name)
     import builtins
-    b = {k: v for k, v in vars(builtins).items() if k not in FORBIDDEN_NAMES}
+    b = {k: getattr(builtins, k) for k in SAFE_BUILTINS}
     b["__import__"] = imp
     g = {"__builtins__": b, "pyautogui": sh, "time": T,
          "open_app": open_app, "open_url": open_url, "terminate": terminate}
