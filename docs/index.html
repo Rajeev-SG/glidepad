@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Glidepad: your phone as a touchpad, keyboard and live screen for your Mac</title>
+<meta name="description" content="Glidepad turns your phone into a low-latency touchpad, keyboard and live remote screen for your Mac, served privately over Tailscale. One Swift binary, one HTML file, zero dependencies.">
+<meta name="theme-color" content="#07070b">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon.svg">
+<link rel="canonical" href="https://rajeev-sg.github.io/glidepad/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Glidepad: your phone as a touchpad for your Mac">
+<meta property="og:description" content="A low-latency touchpad, keyboard and live remote screen for your Mac, private over Tailscale. One Swift binary, zero dependencies.">
+<meta property="og:url" content="https://rajeev-sg.github.io/glidepad/">
+<meta property="og:image" content="https://rajeev-sg.github.io/glidepad/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Glidepad running on two phones: landscape with a live Mac preview and a glow trail, and portrait with a minimap">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://rajeev-sg.github.io/glidepad/assets/og.png">
+<style>
+:root{
+  --bg:#07070b; --bg2:#0d0d14; --fg:#f2f2f6; --mute:#9a9aab; --line:rgba(255,255,255,.09);
+  --accent:#7aa2ff; --pink:#ff6ab4; --teal:#2ee6c5; --amber:#ffb35c;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 var(--font);overflow-x:hidden;overflow-x:clip}
+img{max-width:100%;display:block}
+a{color:inherit}
+::selection{background:rgba(122,162,255,.35)}
+.wrap{width:min(1180px,100% - 40px);margin:0 auto}
+.skip{position:absolute;left:-999px;top:8px;z-index:100;background:#fff;color:#000;padding:8px 12px;border-radius:8px}
+.skip:focus{left:8px}
+
+/* background atmosphere */
+.atmos{position:fixed;inset:0;z-index:-2;pointer-events:none;background:
+  radial-gradient(45% 40% at 78% 12%,rgba(91,110,255,.20),transparent 70%),
+  radial-gradient(35% 35% at 8% 30%,rgba(140,90,255,.14),transparent 70%),
+  radial-gradient(40% 35% at 90% 80%,rgba(255,79,160,.10),transparent 70%),
+  radial-gradient(40% 40% at 15% 95%,rgba(46,230,197,.08),transparent 70%),var(--bg)}
+.atmos::after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);background-size:56px 56px;-webkit-mask-image:radial-gradient(80% 60% at 50% 0%,#000,transparent 75%);mask-image:radial-gradient(80% 60% at 50% 0%,#000,transparent 75%)}
+#trail{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:60}
+
+/* nav */
+nav{position:fixed;top:0;left:0;right:0;z-index:50;padding:14px 0;transition:background .3s,border-color .3s;border-bottom:1px solid transparent}
+nav.solid{background:rgba(7,7,11,.72);-webkit-backdrop-filter:blur(16px) saturate(1.4);backdrop-filter:blur(16px) saturate(1.4);border-color:var(--line)}
+nav .wrap{display:flex;align-items:center;gap:22px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:750;letter-spacing:-.02em;text-decoration:none;font-size:18px}
+.brand img{width:30px;height:30px;border-radius:8px;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+nav .links{display:flex;gap:22px;margin-left:auto;font-size:15px}
+nav .links a{text-decoration:none;color:var(--mute);transition:color .2s}
+nav .links a:hover{color:var(--fg)}
+.btn{display:inline-flex;align-items:center;gap:9px;padding:13px 22px;border-radius:999px;font-weight:650;font-size:16px;text-decoration:none;transition:transform .2s,box-shadow .2s,background .2s;border:0;cursor:pointer;font-family:inherit;color:inherit}
+.btn svg{width:19px;height:19px}
+.btn.pri{background:linear-gradient(100deg,#7aa2ff,#a98bff 55%,#ff6ab4);color:#07070b;box-shadow:0 10px 30px -8px rgba(122,162,255,.6)}
+.btn.pri:hover{transform:translateY(-2px);box-shadow:0 16px 40px -8px rgba(160,140,255,.75)}
+.btn.sec{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.btn.sec:hover{background:rgba(255,255,255,.11);transform:translateY(-2px)}
+.btn.sm{padding:9px 15px;font-size:14px}
+.btn:focus-visible,.card:focus-visible,.copy:focus-visible,nav a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+/* hero */
+.hero{position:relative;height:250vh}
+.stage{position:sticky;top:0;height:100vh;height:100svh;min-height:600px;display:flex;align-items:center;overflow:hidden}
+.stage .wrap{display:grid;grid-template-columns:1.05fr .95fr;align-items:center;gap:40px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font:600 13px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#bcc8ff;padding:8px 12px;border-radius:999px;background:rgba(122,162,255,.09);box-shadow:inset 0 0 0 1px rgba(122,162,255,.22)}
+.eyebrow i{width:7px;height:7px;border-radius:50%;background:#30a46c;box-shadow:0 0 10px #30a46c}
+h1{font-size:clamp(64px,10.5vw,148px);line-height:.88;letter-spacing:-.055em;font-weight:850;margin:22px 0 22px}
+.grad{background:linear-gradient(100deg,#fff 15%,#c3d0ff 45%,#ff9ad0 80%,#ffc78a);-webkit-background-clip:text;background-clip:text;color:transparent;background-size:200% 100%;animation:sheen 9s ease-in-out infinite alternate}
+@keyframes sheen{to{background-position:100% 0}}
+.pitch{font-size:clamp(19px,2vw,24px);line-height:1.4;color:#c9c9d6;max-width:30ch;margin:0 0 30px;letter-spacing:-.01em}
+.ctas{display:flex;flex-wrap:wrap;gap:12px}
+.mini{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:28px;color:var(--mute);font:500 14px/1.3 var(--mono)}
+.mini b{color:var(--fg);font-weight:600}
+.scrollhint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);font:500 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute);display:flex;flex-direction:column;align-items:center;gap:8px;transition:opacity .4s}
+.scrollhint span{width:1px;height:34px;background:linear-gradient(var(--accent),transparent);animation:drip 1.8s ease-in-out infinite}
+@keyframes drip{0%{transform:scaleY(0);transform-origin:top}50%{transform:scaleY(1);transform-origin:top}51%{transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
+
+.devwrap{position:relative;display:flex;justify-content:center;align-items:center;height:min(76vh,700px);perspective:1800px}
+.halo{position:absolute;width:120%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,rgba(122,162,255,.28),rgba(169,139,255,.12) 40%,transparent 68%);filter:blur(10px);pointer-events:none}
+.float{animation:float 7s ease-in-out infinite;transform-style:preserve-3d}
+@keyframes float{50%{transform:translateY(-12px)}}
+.device{--s:.74;--w:calc(390px * var(--s));--h:calc(844px * var(--s));position:relative;width:calc(var(--w) + 24px * var(--s) + 4px);height:calc(var(--h) + 24px * var(--s) + 4px);
+  padding:calc(12px * var(--s) + 2px);border-radius:calc(62px * var(--s));background:#050506;
+  box-shadow:0 0 0 1.5px #4a4a54,0 0 0 4px #17171b,0 0 0 5px #2c2c33,inset 0 0 0 1px rgba(255,255,255,.06),0 60px 120px -30px rgba(0,0,0,.9),0 0 80px -20px rgba(122,162,255,.35);
+  will-change:transform;transform-style:preserve-3d}
+.device .scr{position:relative;width:var(--w);height:var(--h);border-radius:calc(50px * var(--s));overflow:hidden;background:#0a0a0c}
+.device .lay{position:absolute;inset:0;transition:opacity .15s linear}
+.device .lay img{width:100%;height:100%;object-fit:cover}
+.device .lay.land{inset:auto;left:calc((var(--w) - var(--h)) / 2);top:calc((var(--h) - var(--w)) / 2);width:var(--h);height:var(--w);transform:rotate(90deg);opacity:0}
+.device .island{position:absolute;left:50%;top:calc(11px * var(--s));width:calc(118px * var(--s));height:calc(34px * var(--s));margin-left:calc(-59px * var(--s));border-radius:99px;background:#000;z-index:3}
+.device .sb{position:absolute;left:0;right:0;top:0;height:calc(47px * var(--s));display:flex;align-items:center;justify-content:space-between;padding:calc(3px * var(--s)) calc(30px * var(--s)) 0 calc(40px * var(--s));font:600 calc(16px * var(--s)) var(--font);color:#fff}
+.device .sb svg{height:calc(12px * var(--s));width:auto}
+.device .homebar{position:absolute;left:50%;bottom:calc(8px * var(--s));width:calc(134px * var(--s));height:calc(5px * var(--s));margin-left:calc(-67px * var(--s));border-radius:9px;background:rgba(255,255,255,.75);z-index:3}
+.device .glare{position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,.10),transparent 30%,transparent 70%,rgba(255,255,255,.04));z-index:4}
+.rot-label{position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);font:500 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
+.rot-label b{color:var(--fg);font-weight:600}
+
+/* sections */
+section{position:relative;padding:120px 0}
+.kicker{font:600 13px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:0 0 14px}
+h2{font-size:clamp(38px,5.4vw,68px);line-height:1;letter-spacing:-.045em;font-weight:820;margin:0 0 18px}
+.lede{font-size:clamp(18px,1.6vw,21px);color:#b9b9c8;max-width:62ch;margin:0}
+.head{margin-bottom:56px}
+
+/* feature flip cards */
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:18px}
+.card{grid-column:span 2;height:460px;perspective:1400px;background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.card.wide{grid-column:span 3}
+.card .in{position:relative;width:100%;height:100%;transition:transform .8s cubic-bezier(.2,.75,.2,1);transform-style:preserve-3d}
+.card.flip .in{transform:rotateY(180deg)}
+@media (hover:hover){.card:hover .in{transform:rotateY(180deg)}}
+.face{position:absolute;inset:0;border-radius:24px;-webkit-backface-visibility:hidden;backface-visibility:hidden;overflow:hidden;
+  background:linear-gradient(160deg,rgba(255,255,255,.065),rgba(255,255,255,.02));box-shadow:inset 0 0 0 1px var(--line),0 30px 60px -30px rgba(0,0,0,.8)}
+.front{padding:30px;display:flex;flex-direction:column}
+.front::after{content:"";position:absolute;inset:0;background:var(--img,none) 50% 18%/cover no-repeat;opacity:.16;filter:saturate(1.2);-webkit-mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.5) 35%,transparent 62%);mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.5) 35%,transparent 62%);pointer-events:none}
+.front>*{position:relative;z-index:1}
+.front::before{content:"";position:absolute;inset:-40% -40% auto auto;width:80%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,var(--c,rgba(122,162,255,.22)),transparent 65%);pointer-events:none}
+.ico{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);margin-bottom:auto}
+.ico svg{width:27px;height:27px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.front h3{font-size:27px;line-height:1.1;letter-spacing:-.03em;margin:22px 0 10px;font-weight:750}
+.front p{margin:0;color:#b4b4c4;font-size:16px}
+.front .more{margin-top:18px;font:500 13px var(--mono);color:var(--mute);letter-spacing:.06em;display:flex;align-items:center;gap:8px}
+.front .more::after{content:"↻";font-size:15px;color:var(--accent)}
+.back{transform:rotateY(180deg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px;
+  background:radial-gradient(90% 70% at 50% 40%,rgba(122,162,255,.16),transparent 70%),#0c0c13}
+.back .shot{border-radius:22px;overflow:hidden;box-shadow:0 0 0 5px #111116,0 0 0 6.5px #34343c,0 24px 50px -12px rgba(0,0,0,.9)}
+.back .shot.p{height:340px;aspect-ratio:390/844}
+.back .shot.l{width:min(100%,520px);aspect-ratio:844/390}
+.back .shot img{width:100%;height:100%;object-fit:cover}
+.back p{margin:0;font-size:14px;color:#b4b4c4;text-align:center;max-width:44ch}
+.back ul{margin:0;padding:0;list-style:none;font:14px/1.5 var(--mono);color:#cfcfe0;width:100%;max-width:420px}
+.back li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px}
+.back li span{color:var(--mute)}
+/* media pill illustration */
+.mbar{display:flex;align-items:center;gap:4px;padding:6px;border-radius:999px;background:rgba(30,30,36,.92);box-shadow:inset 0 0 0 1px var(--line)}
+.mbar span{width:66px;height:50px;border-radius:999px;display:grid;place-items:center;color:#c9c9d6}
+.mbar span.on{background:rgba(255,255,255,.12);color:#fff}
+.mbar svg{width:22px;height:22px;fill:currentColor}
+.mlbl{font:12px var(--mono);color:var(--mute)}
+
+/* demo */
+.demo{display:grid;grid-template-columns:auto 1fr;gap:70px;align-items:center}
+.demo .device{--s:.6}
+.demo .device .scr img{width:100%;height:100%;object-fit:cover}
+.bul{list-style:none;padding:0;margin:28px 0 0;display:grid;gap:16px}
+.bul li{display:flex;gap:14px;align-items:flex-start;color:#c3c3d2}
+.bul li i{flex:none;width:10px;height:10px;border-radius:50%;margin-top:8px;background:var(--c);box-shadow:0 0 12px var(--c)}
+.bul b{color:var(--fg)}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.stat{padding:34px 30px;border-radius:24px;background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.015));box-shadow:inset 0 0 0 1px var(--line);position:relative;overflow:hidden}
+.stat .num{font-size:clamp(52px,6vw,84px);font-weight:820;letter-spacing:-.05em;line-height:1;font-variant-numeric:tabular-nums}
+.stat .num small{font-size:.38em;letter-spacing:-.01em;color:var(--mute);margin-left:6px;font-weight:650}
+.stat .lbl{margin-top:12px;color:#c3c3d2}
+.stat .lbl span{display:block;color:var(--mute);font-size:14px;margin-top:4px}
+.stat .bar{position:absolute;left:0;bottom:0;height:3px;width:var(--w,30%);background:linear-gradient(90deg,var(--accent),var(--pink))}
+.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:18px}
+.fact{padding:22px 24px;border-radius:20px;box-shadow:inset 0 0 0 1px var(--line);background:rgba(255,255,255,.02)}
+.fact b{display:block;font-size:26px;letter-spacing:-.03em}
+.fact span{color:var(--mute);font-size:15px}
+
+/* diagram */
+.diagram{display:flex;align-items:stretch;justify-content:center;gap:0;margin-top:10px}
+.node{flex:0 1 260px;padding:24px;border-radius:22px;background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(255,255,255,.02));box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.node h4{margin:0 0 6px;font-size:19px;letter-spacing:-.02em}
+.node .t{font:12px var(--mono);color:var(--accent);letter-spacing:.08em;text-transform:uppercase}
+.node p{margin:10px 0 0;color:#b4b4c4;font-size:15px}
+.node.srv{flex-basis:380px}
+.subs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.subs div{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px var(--line);font-size:13.5px;color:#cfcfe0}
+.subs div b{display:block;font:600 12px var(--mono);color:var(--teal);margin-bottom:2px}
+.wire{flex:0 0 90px;position:relative;align-self:center;height:2px;background:linear-gradient(90deg,rgba(122,162,255,.15),rgba(122,162,255,.55),rgba(122,162,255,.15))}
+.wire::before,.wire::after{content:"";position:absolute;top:-3px;left:0;width:8px;height:8px;border-radius:50%;background:#bcd0ff;box-shadow:0 0 12px #7aa2ff,0 0 24px #7aa2ff;animation:pkt 1.6s linear infinite}
+.wire::after{animation-delay:.8s;background:#ffb3dc;box-shadow:0 0 12px #ff6ab4;animation-direction:reverse}
+.wire span{position:absolute;left:50%;top:12px;transform:translateX(-50%);font:11px var(--mono);color:var(--mute);white-space:nowrap}
+@keyframes pkt{from{left:0}to{left:calc(100% - 8px)}}
+.proto{margin-top:46px;display:flex;flex-wrap:wrap;gap:8px}
+.proto code{font:13px var(--mono);padding:7px 11px;border-radius:9px;background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px var(--line);color:#cfcfe0}
+.proto code b{color:var(--accent);font-weight:600;margin-right:6px}
+.proto code.in b{color:var(--pink)}
+
+/* quick start */
+.steps{display:grid;gap:18px;counter-reset:s;max-width:860px}
+.step{display:grid;grid-template-columns:56px 1fr;gap:18px;padding:26px;border-radius:22px;background:rgba(255,255,255,.025);box-shadow:inset 0 0 0 1px var(--line)}
+.step::before{counter-increment:s;content:counter(s);width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font-weight:800;font-size:20px;background:linear-gradient(135deg,rgba(122,162,255,.25),rgba(255,106,180,.18));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.step>div{min-width:0}
+.step h3{margin:6px 0 8px;font-size:22px;letter-spacing:-.02em}
+.step p{margin:0 0 6px;color:#b9b9c8}
+.code{position:relative;margin-top:12px;border-radius:14px;background:#0b0b12;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.code pre{margin:0;padding:16px 92px 16px 18px;overflow-x:auto;font:14.5px/1.6 var(--mono);color:#dfe3ff}
+.code pre .c{color:#6b7088}
+.copy{position:absolute;top:9px;right:9px;font:600 12.5px var(--font);padding:7px 12px;border-radius:9px;border:0;background:rgba(255,255,255,.08);color:#dfe3ff;cursor:pointer;transition:background .2s}
+.copy:hover{background:rgba(255,255,255,.15)}
+.copy.ok{background:rgba(48,164,108,.35)}
+.callout{margin-top:26px;max-width:860px;padding:22px 26px;border-radius:20px;background:linear-gradient(135deg,rgba(255,179,92,.10),rgba(255,106,180,.06));box-shadow:inset 0 0 0 1px rgba(255,179,92,.28);color:#e7dccc}
+.callout b{color:#ffd19a}
+kbd{font:13px var(--mono);padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.08);box-shadow:inset 0 -1px 0 rgba(255,255,255,.12)}
+code.i{font:0.88em var(--mono);padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.07)}
+
+/* final cta + footer */
+.final{text-align:center;padding:140px 0 110px}
+.final h2{font-size:clamp(44px,7vw,96px)}
+.final .ctas{justify-content:center;margin-top:30px}
+footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--mute);font-size:14.5px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}
+footer a{color:var(--fg);text-decoration:none}
+footer .r{margin-left:auto}
+
+/* reveal */
+.js .rv{opacity:0;transform:translateY(34px);transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1)}
+.js .rv.in{opacity:1;transform:none}
+.js .rv.d1{transition-delay:.08s}.js .rv.d2{transition-delay:.16s}.js .rv.d3{transition-delay:.24s}
+
+/* responsive */
+@media (max-width:980px){
+  .grid{grid-template-columns:repeat(2,1fr)}
+  .card,.card.wide{grid-column:span 1}
+  .card.wide{grid-column:span 2}
+  .facts{grid-template-columns:repeat(2,1fr)}
+  .demo{grid-template-columns:1fr;gap:40px;justify-items:center}
+  .diagram{flex-direction:column;align-items:stretch}
+  .node,.node.srv{flex-basis:auto}
+  .wire{flex:0 0 64px;width:2px;height:auto;align-self:center;background:linear-gradient(rgba(122,162,255,.15),rgba(122,162,255,.55),rgba(122,162,255,.15))}
+  .wire::before,.wire::after{left:-3px;top:0;animation-name:pktv}
+  .wire span{left:16px;top:50%;transform:translateY(-50%)}
+  @keyframes pktv{from{top:0}to{top:calc(100% - 8px)}}
+}
+@media (max-width:760px){
+  body{font-size:16px}
+  nav .links{display:none}
+  nav .gh{margin-left:auto}
+  .stage .wrap{grid-template-columns:1fr;gap:0;align-content:center;padding-top:64px}
+  .stage{align-items:stretch}
+  .copyblk{text-align:left}
+  h1{margin:16px 0 12px}
+  .pitch{margin-bottom:18px;font-size:18px}
+  .ctas .btn{padding:12px 18px;font-size:15px}
+  .mini{display:none}
+  .devwrap{height:min(46vh,420px);margin-top:10px}
+  .device{--s:.43}
+  .rot-label{bottom:-10px}
+  .scrollhint{display:none}
+  section{padding:84px 0}
+  .head{margin-bottom:36px}
+  .grid{grid-template-columns:1fr;gap:14px}
+  .card,.card.wide{grid-column:span 1;height:430px}
+  .back .shot.p{height:300px}
+  .stats{grid-template-columns:1fr}
+  .facts{grid-template-columns:1fr 1fr;gap:12px}
+  .fact{padding:18px}
+  .fact b{font-size:22px}
+  .step{grid-template-columns:1fr;padding:20px}
+  .code pre{font-size:13px;padding-right:18px;padding-top:44px}
+  .demo .device{--s:.52}
+  footer .r{margin-left:0}
+}
+@media (max-width:760px) and (max-height:700px){.devwrap{height:40vh}.device{--s:.36}}
+
+/* reduced motion: no scroll-driven rotation, no floating, no packets, instant reveals */
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .hero{height:auto}
+  .stage{position:relative;height:auto;min-height:100vh;padding:110px 0 60px}
+  .float,.grad,.scrollhint span,.wire::before,.wire::after{animation:none}
+  .scrollhint{display:none}
+  .card .in{transition:none}
+  .js .rv{opacity:1;transform:none;transition:none}
+}
+</style>
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#features">Skip to content</a>
+<div class="atmos" aria-hidden="true"></div>
+<canvas id="trail" aria-hidden="true"></canvas>
+
+<nav id="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="30" height="30">Glidepad</a>
+    <div class="links"><a href="#features">Features</a><a href="#speed">Speed</a><a href="#how">How it works</a><a href="#start">Quick start</a></div>
+    <a class="btn sec sm gh" href="https://github.com/Rajeev-SG/glidepad"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+  </div>
+</nav>
+
+<main id="top">
+<header class="hero" id="hero">
+  <div class="stage">
+    <div class="wrap">
+      <div class="copyblk">
+        <span class="eyebrow"><i></i>Open source · macOS</span>
+        <h1><span class="grad">Glidepad</span></h1>
+        <p class="pitch">Your phone becomes a low-latency touchpad, keyboard and live remote screen for your Mac, privately over Tailscale.</p>
+        <div class="ctas">
+          <a class="btn pri" href="https://github.com/Rajeev-SG/glidepad"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
+          <a class="btn sec" href="#start">Get started →</a>
+        </div>
+        <div class="mini"><span><b>1</b> Swift binary</span><span><b>1</b> HTML file</span><span><b>0</b> dependencies</span><span><b>~0.2 ms</b> proxy round-trip</span></div>
+      </div>
+      <div class="devwrap" aria-label="Glidepad on a phone, turning from portrait to landscape as you scroll" role="img">
+        <div class="halo"></div>
+        <div class="float">
+          <div class="device" id="dev">
+            <div class="scr">
+              <div class="lay port" id="layP"><img src="assets/portrait-glow.webp" alt="" width="780" height="1688" fetchpriority="high">
+                <div class="sb"><span>9:41</span><svg viewBox="0 0 66 13" aria-hidden="true"><g fill="#fff"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/><path d="M31 11.5l2.3-2.6a3.4 3.4 0 0 0-4.6 0zM31 4.6a6.8 6.8 0 0 1 4.6 1.8l1.5-1.7A9 9 0 0 0 31 2.3a9 9 0 0 0-6.1 2.4l1.5 1.7A6.8 6.8 0 0 1 31 4.6z"/><rect x="41.5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="rgba(255,255,255,.45)"/><rect x="43" y="2" width="17" height="9" rx="2"/></g></svg></div><div class="homebar"></div></div>
+              <div class="lay land" id="layL"><img src="assets/landscape-glow.webp" alt="" width="1688" height="780"><div class="homebar"></div></div>
+              <div class="island"></div><div class="glare"></div>
+            </div>
+          </div>
+        </div>
+        <div class="rot-label" id="rotLbl"><b>Portrait</b> · touchpad + minimap</div>
+      </div>
+    </div>
+    <div class="scrollhint" id="hint"><span></span>Scroll to rotate</div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <div class="head rv">
+      <p class="kicker">Features</p>
+      <h2>Everything a trackpad does.<br><span class="grad">Plus your screens in your hand.</span></h2>
+      <p class="lede">Hover or tap a card to flip it. Every screenshot is the real app running against a mock server and a made-up desktop.</p>
+    </div>
+    <div class="grid">
+      <button class="card rv" aria-pressed="false" style="--c:rgba(122,162,255,.25)"><div class="in">
+        <div class="face front" style="--img:url(assets/portrait-main.webp)"><div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4"/></svg></div>
+          <h3>A real touchpad</h3><p>Velocity-based acceleration, tap to click, tap-tap-hold to drag, two-finger scroll with inertia, two-finger tap to right-click, and three-finger swipes for Spaces and Mission Control.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot p"><img src="assets/portrait-main.webp" alt="Portrait touchpad with a live minimap and a play/seek bar" loading="lazy" width="780" height="1688"></div></div></div></button>
+
+      <button class="card rv d1" aria-pressed="false" style="--c:rgba(255,106,180,.25)"><div class="in">
+        <div class="face front" style="--img:url(assets/portrait-glow.webp)"><div class="ico" style="color:#ff9ad0"><svg viewBox="0 0 24 24"><path d="M3 19c4-1 6-4 8-8s5-6 10-7"/><circle cx="20.5" cy="4" r="1.6"/></svg></div>
+          <h3>Glow trail + Mac cursor halo</h3><p>Your finger leaves a trail that shifts from cyan to magenta with speed: amber while dragging, teal while scrolling. On the Mac, a matching halo follows the cursor and ripples when you click.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot p"><img src="assets/portrait-glow.webp" alt="Glow trail drawn by a finger on the pad" loading="lazy" width="780" height="1688"></div></div></div></button>
+
+      <button class="card rv d2" aria-pressed="false" style="--c:rgba(46,230,197,.22)"><div class="in">
+        <div class="face front" style="--img:url(assets/portrait-switch-display.webp)"><div class="ico" style="color:#7ff0d8"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="8" height="6" rx="1.5"/><rect x="12" y="3" width="10" height="8" rx="1.5"/><rect x="13" y="14" width="7" height="6" rx="1.5"/><circle cx="16" cy="7" r="1.2" fill="currentColor"/></svg></div>
+          <h3>Live minimap, teleport anywhere</h3><p>A live view of the display your cursor is on. Tap to teleport the cursor, swipe to the next display, long-press to centre it. An edge arrow shows where the cursor is.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot p"><img src="assets/portrait-switch-display.webp" alt="Minimap swiped to the TV display with an arrow pointing back to the cursor" loading="lazy" width="780" height="1688"></div></div></div></button>
+
+      <button class="card wide rv" aria-pressed="false"><div class="in">
+        <div class="face front" style="--img:url(assets/landscape-main.webp)"><div class="ico"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 9v6M18 9v6"/></svg></div>
+          <h3>Landscape two-thumb mode</h3><p>Turn the phone sideways. The pad sits over a large live preview of your Mac, with thumb rails for left and right click, a scroll strip, play/seek buttons and display switching. A left-handed option swaps the rails.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot l"><img src="assets/landscape-main.webp" alt="Landscape layout with thumb rails around a live TV preview" loading="lazy" width="1688" height="780"></div><p>Living Room TV, live, with the cursor drawn on the phone.</p></div></div></button>
+
+      <button class="card wide rv d1" aria-pressed="false" style="--c:rgba(169,139,255,.25)"><div class="in">
+        <div class="face front" style="--img:url(assets/landscape-point.webp)"><div class="ico" style="color:#c3b0ff"><svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="4"/></svg></div>
+          <h3>Point mode</h3><p>Switch from Trackpad to Point and the pad becomes an absolute map of the display. Put your finger on the button you want and the cursor jumps there. Tap to click.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot l"><img src="assets/landscape-point.webp" alt="Point mode: the cursor sits under the finger on the preview" loading="lazy" width="1688" height="780"></div><p>The cursor goes exactly where your finger is.</p></div></div></button>
+
+      <button class="card rv" aria-pressed="false" style="--c:rgba(122,162,255,.22)"><div class="in">
+        <div class="face front" style="--img:url(assets/portrait-keyboard.webp)"><div class="ico"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></div>
+          <h3>Keyboard with a modifier row</h3><p>Type straight into the Mac, including emoji and accented letters. Esc, Tab, arrows and sticky ⌘ ⌥ ⌃ ⇧ sit above the keyboard, so <kbd>⌘</kbd> <kbd>C</kbd> just works.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot p"><img src="assets/portrait-keyboard.webp" alt="Keyboard open with esc, tab, arrows and modifier keys above it" loading="lazy" width="780" height="1688"></div></div></div></button>
+
+      <button class="card rv d1" aria-pressed="false" style="--c:rgba(255,179,92,.22)"><div class="in">
+        <div class="face front" style="--img:url(assets/portrait-settings.webp)"><div class="ico" style="color:#ffd19a"><svg viewBox="0 0 24 24"><path d="M4 7h10M4 12h16M4 17h7"/><circle cx="17" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg></div>
+          <h3>Tune the feel</h3><p>Sensitivity, acceleration, scroll speed, natural scrolling, tap to click, haptics, glow effects and minimap. Saved on the phone, and the same in either orientation.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot p"><img src="assets/portrait-settings.webp" alt="Settings sheet with sliders and switches" loading="lazy" width="780" height="1688"></div></div></div></button>
+
+      <button class="card rv d2" aria-pressed="false" style="--c:rgba(255,106,180,.2)"><div class="in">
+        <div class="face front"><div class="ico" style="color:#ff9ad0"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM16 5v14M20 5v14"/></svg></div>
+          <h3>Play/seek bar</h3><p>Play/pause and seek in the focused player with one thumb. The Mac reports what's playing, such as video in a browser or AirPlay to the TV, and the bar shows it.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><span class="mlbl">Video · AirPlay</span>
+          <div class="mbar" aria-hidden="true"><span><svg viewBox="0 0 24 24"><path d="M11.5 5v14L2 12zM21.5 5v14L12 12z"/></svg></span><span class="on"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM15 5h2.5v14H15zM19.5 5H22v14h-2.5z"/></svg></span><span><svg viewBox="0 0 24 24"><path d="M12.5 5v14L22 12zM2.5 5v14L12 12z"/></svg></span></div>
+          <ul><li>⏪ <span>sends ← (seek back)</span></li><li>⏯ <span>sends Space (play / pause)</span></li><li>⏩ <span>sends → (seek forward)</span></li></ul></div></div></button>
+
+      <button class="card wide rv" aria-pressed="false" style="--c:rgba(46,230,197,.2)"><div class="in">
+        <div class="face front" style="--img:url(assets/landscape-typing-zoom.webp)"><div class="ico" style="color:#7ff0d8"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 10h10"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></div>
+          <h3>Typing zoom view</h3><p>In landscape, opening the keyboard swaps the pad for a magnified, live strip around the Mac cursor. You can read what you type from across the room.</p><span class="more">Flip to see it</span></div>
+        <div class="face back"><div class="shot l"><img src="assets/landscape-typing-zoom.webp" alt="Typing zoom view: a magnified line of code with the caret, above the keyboard" loading="lazy" width="1688" height="780"></div><p>A strip about 150 pt tall around the cursor, updated about 6 times a second.</p></div></div></button>
+
+      <button class="card wide rv d1" aria-pressed="false" style="--c:rgba(48,164,108,.25)"><div class="in">
+        <div class="face front"><div class="ico" style="color:#7ee2a8"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3>Private: works over Tailscale</h3><p>No cloud, account or relay. The Mac only accepts connections from loopback and your tailnet, and <code class="i">tailscale serve</code> gives you HTTPS without opening anything to the internet.</p><span class="more">Flip for details</span></div>
+        <div class="face back"><ul>
+          <li>Accepts <span>127.0.0.0/8 · ::1</span></li>
+          <li>Accepts <span>100.64.0.0/10 · fd7a:115c:a1e0::/48</span></li>
+          <li>Everything else <span>dropped immediately</span></li>
+          <li>Served via <span>tailscale serve (tailnet only)</span></li>
+          <li>Trackers / cookies <span>none</span></li></ul></div></div></button>
+    </div>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="wrap demo">
+    <div class="rv">
+      <div class="device" style="--s:.6">
+        <div class="scr"><img src="shots/glide.webp" alt="Animated: a finger draws a figure eight, the Mac cursor follows on the minimap, then a tap ripples" loading="lazy" width="585" height="1266"><div class="island"></div><div class="homebar"></div><div class="glare"></div></div>
+      </div>
+    </div>
+    <div class="rv d1">
+      <p class="kicker">The feel</p>
+      <h2>Light trails,<br><span class="grad">zero lag.</span></h2>
+      <p class="lede">Touch handlers only write to buffers. One animation loop draws the trail and stops as soon as it fades. The cursor on the minimap is drawn by the phone from a 30 Hz position feed, so it never waits for a screenshot.</p>
+      <ul class="bul">
+        <li><i style="--c:#61c7ff"></i><span><b>Cyan → violet → magenta</b> as you speed up</span></li>
+        <li><i style="--c:#ffb35c"></i><span><b>Amber</b> while you drag with a button held</span></li>
+        <li><i style="--c:#2ee6c5"></i><span><b>Teal</b> two-finger scroll trails</span></li>
+        <li><i style="--c:#ff6ab4"></i><span><b>Ripples</b> for clicks and right-clicks, and a streak for three-finger swipes</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="speed">
+  <div class="wrap">
+    <div class="head rv">
+      <p class="kicker">Latency</p>
+      <h2>Measured, not promised.</h2>
+      <p class="lede">WebSocket round-trip from a ping to the server's echo. The status pill on the pad shows it live.</p>
+    </div>
+    <div class="stats">
+      <div class="stat rv" style="--w:8%"><div class="num"><span data-to="0.06" data-dp="2">0.06</span><small>ms</small></div><div class="lbl">Local round-trip<span>loopback, server on the Mac</span></div><div class="bar"></div></div>
+      <div class="stat rv d1" style="--w:22%"><div class="num">~<span data-to="0.2" data-dp="1">0.2</span><small>ms</small></div><div class="lbl">Through the Tailscale HTTPS proxy<span>tailscale serve → 127.0.0.1</span></div><div class="bar"></div></div>
+      <div class="stat rv d2" style="--w:60%"><div class="num">&lt;<span data-to="10" data-dp="0">10</span><small>ms</small></div><div class="lbl">Phone → Mac over the tailnet<span>single-digit ms on home Wi-Fi</span></div><div class="bar"></div></div>
+    </div>
+    <div class="facts">
+      <div class="fact rv"><b>30 Hz</b><span>cursor position feed</span></div>
+      <div class="fact rv d1"><b>~3 fps</b><span>thumbnails, only when the screen changes</span></div>
+      <div class="fact rv d2"><b>TCP_NODELAY</b><span>no Nagle buffering on the socket</span></div>
+      <div class="fact rv d3"><b>Coalesced</b><span>motion merges under backpressure</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="head rv">
+      <p class="kicker">How it works</p>
+      <h2>One binary. One file.<br><span class="grad">No dependencies.</span></h2>
+      <p class="lede">The phone sends tiny binary messages over a WebSocket. The Mac turns them into real input events and sends back just enough picture to aim.</p>
+    </div>
+    <div class="diagram rv">
+      <div class="node"><span class="t">Phone</span><h4>web/index.html</h4><p>Gestures, glow trail, minimap, keyboard. One HTML file with no framework and no build step. Add it to your home screen.</p></div>
+      <div class="wire" aria-hidden="true"><span>WSS · binary</span></div>
+      <div class="node"><span class="t">Tailscale</span><h4>tailscale serve</h4><p>HTTPS on your tailnet name, proxied to <code class="i">127.0.0.1:8787</code>. Nothing is exposed to the internet.</p></div>
+      <div class="wire" aria-hidden="true"><span>loopback</span></div>
+      <div class="node srv"><span class="t">Mac</span><h4>glidepad-server</h4><p>A single Swift binary built with <code class="i">swiftc -O</code> that runs as a login agent.</p>
+        <div class="subs"><div><b>Network.framework</b>HTTP + WebSocket server</div><div><b>CGEvent</b>mouse, scroll, keys, text</div><div><b>ScreenCaptureKit</b>JPEG thumbnails + zoom</div><div><b>NSPanel</b>cursor halo + ripples</div></div></div>
+    </div>
+    <div class="proto rv" aria-label="Message types">
+      <code><b>0x01</b>MOVE</code><code><b>0x02</b>DOWN</code><code><b>0x03</b>UP</code><code><b>0x04</b>CLICK</code><code><b>0x05</b>SCROLL</code><code><b>0x07</b>TEXT</code><code><b>0x08</b>KEY</code><code><b>0x09</b>PING</code><code><b>0x0D</b>TELEPORT</code><code><b>0x11</b>SUBSCRIBE</code><code><b>0x12</b>ZOOM</code>
+      <code class="in"><b>0x0C</b>MEDIA_STATE</code><code class="in"><b>0x0E</b>DISPLAYS</code><code class="in"><b>0x0F</b>FRAME</code><code class="in"><b>0x10</b>CURSOR</code><code class="in"><b>0x13</b>ZOOMFRAME</code>
+    </div>
+    <p class="rv" style="color:var(--mute);margin-top:18px;font-size:15px">Blue: phone → Mac. Pink: Mac → phone. Full byte layouts are in the <a href="https://github.com/Rajeev-SG/glidepad#wire-protocol">README</a>.</p>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap">
+    <div class="head rv">
+      <p class="kicker">Quick start</p>
+      <h2>Two minutes to the sofa.</h2>
+      <p class="lede">You need macOS 14+, the Xcode Command Line Tools (Swift 6) and Tailscale on both the Mac and the phone.</p>
+    </div>
+    <div class="steps">
+      <div class="step rv"><div><h3>Build and install</h3><p>This builds the binary, installs a login agent and publishes it on your tailnet.</p>
+        <div class="code"><pre>git clone https://github.com/Rajeev-SG/glidepad.git
+cd glidepad
+./install.sh</pre><button class="copy" type="button">Copy</button></div></div></div>
+      <div class="step rv"><div><h3>Grant two permissions</h3><p>In <b>System Settings → Privacy &amp; Security</b>, add <code class="i">bin/glidepad-server</code> to <b>Accessibility</b> (input) and <b>Screen &amp; System Audio Recording</b> (minimap). Then restart it:</p>
+        <div class="code"><pre>launchctl kickstart -k gui/$(id -u)/dev.glidepad</pre><button class="copy" type="button">Copy</button></div></div></div>
+      <div class="step rv"><div><h3>Open it on your phone</h3><p>Open the URL that <code class="i">install.sh</code> printed, for example <code class="i">https://your-mac.your-tailnet.ts.net/glidepad/</code>. Then <b>Add to Home Screen</b> to run it full screen.</p></div></div>
+      <div class="step rv"><div><h3>Optional: keep permissions across rebuilds</h3><p>Create a self-signed code-signing certificate in <b>Keychain Access → Certificate Assistant → Create a Certificate…</b> (Identity Type: Self Signed Root, Certificate Type: Code Signing). Then build with it, or put <code class="i">SIGN_ID</code> in <code class="i">local.env</code>:</p>
+        <div class="code"><pre>SIGN_ID="Glidepad Dev" ./install.sh</pre><button class="copy" type="button">Copy</button></div></div></div>
+    </div>
+    <div class="callout rv"><b>Keep it private.</b> Glidepad has no password: your tailnet is the lock. Never expose it with <code class="i">tailscale funnel</code>, port forwarding or a public proxy. The server drops anything that isn't loopback or Tailscale.</div>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap rv">
+    <h2>Put the Mac<br><span class="grad">in your palm.</span></h2>
+    <p class="lede" style="margin:0 auto">MIT licensed. Read the source in an evening: one Swift file, one HTML file.</p>
+    <div class="ctas">
+      <a class="btn pri" href="https://github.com/Rajeev-SG/glidepad">View on GitHub</a>
+      <a class="btn sec" href="#start">Get started</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="30" height="30">Glidepad</a>
+    <span>MIT © 2026 Rajeev Gill</span>
+    <span>No trackers. No cookies.</span>
+    <span class="r"><a href="https://github.com/Rajeev-SG/glidepad">GitHub</a> · <a href="https://github.com/Rajeev-SG/glidepad#troubleshooting">Troubleshooting</a></span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  'use strict';
+  const RM = matchMedia('(prefers-reduced-motion: reduce)');
+  const $ = id => document.getElementById(id);
+
+  /* nav background after scrolling */
+  const nav = $('nav');
+  const onNav = () => nav.classList.toggle('solid', scrollY > 30);
+  addEventListener('scroll', onNav, { passive: true }); onNav();
+
+  /* hero: the phone turns from portrait to landscape as you scroll through the hero */
+  const hero = $('hero'), dev = $('dev'), layP = $('layP'), layL = $('layL'), hint = $('hint'), lbl = $('rotLbl');
+  let tiltX = 0, tiltY = 0, heroRaf = 0, lastLand = null;
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  function heroFrame() {
+    heroRaf = 0;
+    if (RM.matches) { dev.style.transform = ''; layP.style.opacity = 1; layL.style.opacity = 0; return; }
+    const r = hero.getBoundingClientRect(), span = r.height - innerHeight;
+    const p = span > 0 ? clamp(-r.top / span, 0, 1) : 0;
+    const k = ease(clamp((p - .12) / .6, 0, 1));
+    const rz = -90 * k, ry = -16 + 16 * k + tiltY, rx = 10 - 6 * k + tiltX;
+    const narrow = innerWidth < 761, sc = narrow ? 1 - .08 * k : 1 - .04 * k, tx = narrow ? 0 : 40 * k;
+    dev.style.transform = `translateX(${tx}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) scale(${sc})`;
+    const f = clamp((k - .4) / .2, 0, 1);
+    layL.style.opacity = f; layP.style.opacity = 1 - f;
+    hint.style.opacity = p > .05 ? 0 : 1;
+    const land = k > .5;
+    if (land !== lastLand) { lastLand = land; lbl.innerHTML = land ? '<b>Landscape</b> · two-thumb mode + live preview' : '<b>Portrait</b> · touchpad + minimap'; }
+  }
+  const kickHero = () => { if (!heroRaf) heroRaf = requestAnimationFrame(heroFrame); };
+  addEventListener('scroll', kickHero, { passive: true });
+  addEventListener('resize', kickHero);
+  // gentle tilt toward the pointer (desktop)
+  if (matchMedia('(hover:hover) and (pointer:fine)').matches) {
+    addEventListener('pointermove', e => {
+      if (RM.matches || scrollY > innerHeight * 2.5) return;
+      tiltY = (e.clientX / innerWidth - .5) * 10; tiltX = -(e.clientY / innerHeight - .5) * 8; kickHero();
+    }, { passive: true });
+  }
+  RM.addEventListener && RM.addEventListener('change', kickHero);
+  heroFrame();
+
+  /* scroll reveal */
+  const rvs = document.querySelectorAll('.rv');
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px', threshold: .12 });
+    rvs.forEach(el => io.observe(el));
+  } else rvs.forEach(el => el.classList.add('in'));
+
+  /* flip cards: hover flips on desktop (CSS); click / tap / Enter toggles */
+  document.querySelectorAll('.card').forEach(c => c.addEventListener('click', () => {
+    const on = !c.classList.contains('flip'); c.classList.toggle('flip', on); c.setAttribute('aria-pressed', on);
+  }));
+
+  /* count-up stats */
+  const nums = document.querySelectorAll('[data-to]');
+  if ('IntersectionObserver' in window && !RM.matches) {
+    nums.forEach(n => n.textContent = (0).toFixed(+n.dataset.dp));
+    const io2 = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return; io2.unobserve(e.target);
+      const el = e.target, to = +el.dataset.to, dp = +el.dataset.dp, t0 = performance.now();
+      const step = t => { const q = clamp((t - t0) / 1400, 0, 1), v = to * (1 - Math.pow(1 - q, 4)); el.textContent = v.toFixed(dp); if (q < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    }), { threshold: .5 });
+    nums.forEach(n => io2.observe(n));
+  }
+
+  /* copy buttons */
+  document.querySelectorAll('.copy').forEach(b => b.addEventListener('click', async () => {
+    const txt = b.parentElement.querySelector('pre').innerText.trim();
+    try { await navigator.clipboard.writeText(txt); }
+    catch (_) { const r = document.createRange(); r.selectNodeContents(b.parentElement.querySelector('pre')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    b.textContent = 'Copied'; b.classList.add('ok');
+    setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('ok'); }, 1400);
+  }));
+
+  /* glow trail that follows the pointer: same idea as the app (ring buffer + one rAF loop that stops when faded) */
+  const cv = $('trail'), cx = cv.getContext('2d');
+  const N = 64, LIFE = 380, X = new Float32Array(N), Y = new Float32Array(N), T = new Float64Array(N), S = new Float32Array(N);
+  let head = 0, count = 0, raf = 0, W = 0, H = 0, dpr = 1, lx = 0, ly = 0, lt = 0, spd = 0;
+  function size() { dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  function add(x, y, t) {
+    const dt = t - lt, d = Math.hypot(x - lx, y - ly);
+    if (dt > 120) { count = 0; spd = 0; }           // new stroke after a pause
+    else if (dt > 0) spd += (d / dt - spd) * .35;
+    lx = x; ly = y; lt = t;
+    X[head] = x; Y[head] = y; T[head] = t; S[head] = Math.min(spd / 2.2, 1);
+    head = (head + 1) % N; if (count < N) count++;
+    if (!raf) raf = requestAnimationFrame(draw);
+  }
+  function draw() {
+    raf = 0;
+    if (!W) size();
+    const now = performance.now();
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.globalCompositeOperation = 'source-over'; cx.clearRect(0, 0, W, H);
+    cx.globalCompositeOperation = 'lighter'; cx.lineCap = 'round';
+    const pts = [];
+    for (let k = 0, h = head; k < count; k++) { h = (h - 1 + N) % N; if (now - T[h] >= LIFE) break; pts.push(h); }
+    if (pts.length < 2) { cx.clearRect(0, 0, W, H); count = pts.length; if (pts.length) raf = requestAnimationFrame(draw); return; }
+    for (let L = 0; L < 3; L++) {
+      const wk = [10, 4, 1.4][L], ak = [.10, .28, .85][L], lt_ = [58, 66, 88][L];
+      for (let k = pts.length - 1; k > 0; k--) {
+        const a = pts[k], b = pts[k - 1], life = 1 - (now - T[b]) / LIFE, pos = 1 - k / pts.length;
+        cx.globalAlpha = Math.max(0, life) * ak;
+        cx.lineWidth = wk * (0.35 + 0.65 * pos) * (0.4 + 0.6 * life);
+        cx.strokeStyle = `hsl(${192 + 118 * S[b]},100%,${lt_}%)`;
+        cx.beginPath(); cx.moveTo(X[a], Y[a]); cx.lineTo(X[b], Y[b]); cx.stroke();
+      }
+    }
+    const h0 = pts[0], g = cx.createRadialGradient(X[h0], Y[h0], 0, X[h0], Y[h0], 18);
+    g.addColorStop(0, `hsla(${192 + 118 * S[h0]},100%,92%,.9)`); g.addColorStop(1, 'hsla(220,100%,60%,0)');
+    cx.globalAlpha = Math.max(0, 1 - (now - T[h0]) / LIFE); cx.fillStyle = g; cx.beginPath(); cx.arc(X[h0], Y[h0], 18, 0, 6.2832); cx.fill();
+    raf = requestAnimationFrame(draw);   // keeps running only while something is still fading
+  }
+  function onMove(e) { if (!RM.matches) add(e.clientX, e.clientY, performance.now()); }
+  addEventListener('pointermove', onMove, { passive: true });
+  addEventListener('resize', () => { if (W) size(); });
+  RM.addEventListener && RM.addEventListener('change', () => { if (RM.matches) { count = 0; cx.clearRect(0, 0, cv.width, cv.height); } });
+})();
+</script>
+</body>
+</html>

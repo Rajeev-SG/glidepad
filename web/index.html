@@ -1,0 +1,1571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0a0c">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Glidepad">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Glidepad</title>
+<style>
+:root{
+  --bg:#0a0a0c; --fg:#e9e9ec; --mute:#8b8b94; --line:rgba(255,255,255,.07);
+  --btn:rgba(255,255,255,.055); --btn-on:rgba(255,255,255,.16); --accent:#7aa2ff;
+  --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+  --sal:env(safe-area-inset-left,0px); --sar:env(safe-area-inset-right,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+  font:14px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  overflow:hidden;overscroll-behavior:none;touch-action:none;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%}
+body{position:fixed;inset:0}
+button{font:inherit;color:inherit}
+
+#pad{position:absolute;inset:0;touch-action:none;contain:strict;
+  background:radial-gradient(130% 85% at 50% 38%,#15151a 0%,var(--bg) 72%)}
+#hint{position:absolute;left:0;right:0;top:42%;text-align:center;pointer-events:none;
+  color:var(--mute);opacity:.4;transition:opacity .8s}
+#hint b{display:block;font-weight:500;font-size:13px;letter-spacing:.14em;text-transform:uppercase;margin-bottom:8px}
+#hint span{font-size:11.5px;line-height:1.7;opacity:.85}
+#hint.gone{opacity:0}
+.land #hint{display:none}
+#glow{position:absolute;left:0;top:0;width:96px;height:96px;margin:-48px 0 0 -48px;border-radius:50%;
+  pointer-events:none;opacity:0;transition:opacity .2s;will-change:transform,opacity;
+  background:radial-gradient(circle,rgba(122,162,255,.16) 0%,rgba(122,162,255,0) 68%)}
+#glow.on{opacity:1}
+#fx{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+
+#status{position:absolute;top:calc(var(--sat) + 10px);right:calc(var(--sar) + 14px);
+  display:flex;align-items:center;gap:6px;pointer-events:none;
+  font:10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);opacity:.5}
+#dot{width:6px;height:6px;border-radius:50%;background:#e5484d;transition:background .2s}
+#dot.ok{background:#30a46c}
+#dot.wait{background:#f5a524}
+
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:stretch;
+  padding:8px calc(var(--sar) + 10px) calc(var(--sab) + 8px) calc(var(--sal) + 10px)}
+.b{appearance:none;border:0;border-radius:12px;background:var(--btn);height:46px;min-width:50px;
+  display:flex;align-items:center;justify-content:center;touch-action:none;color:var(--mute);
+  transition:background .08s}
+.b.on{background:var(--btn-on);color:var(--fg)}
+.b svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#btnL,#btnR{flex:1;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase}
+#btnL{border-radius:12px 4px 4px 12px}
+#btnR{border-radius:4px 12px 12px 4px}
+
+#media{position:absolute;left:50%;bottom:calc(var(--sab) + 70px);transform:translate(-50%,14px);
+  display:flex;align-items:center;gap:4px;padding:5px;border-radius:999px;background:rgba(30,30,36,.92);
+  border:1px solid var(--line);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;touch-action:none}
+#media.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+#media .b{height:44px;min-width:52px;border-radius:999px;background:transparent}
+#media .b.on{background:var(--btn-on)}
+#media #mPlay{min-width:60px;background:var(--btn);color:var(--fg)}
+#media .b svg{fill:currentColor;stroke:none}
+#mLbl{position:absolute;left:0;right:0;bottom:100%;margin-bottom:6px;text-align:center;white-space:nowrap;
+  font:10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);opacity:.6;pointer-events:none}
+
+#kb{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;
+  font-size:16px;color:transparent;background:transparent;caret-color:transparent;outline:none;
+  user-select:text;-webkit-user-select:text}
+
+#krow{position:fixed;left:0;right:0;top:0;height:46px;display:none;gap:5px;align-items:center;
+  padding:5px calc(var(--sar) + 6px) 5px calc(var(--sal) + 6px);
+  background:rgba(22,22,27,.94);border-top:1px solid var(--line);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);will-change:transform;touch-action:none}
+#krow.show{display:flex}
+.kbo #media,.kbo #bar{visibility:hidden}
+#krow button{appearance:none;border:0;flex:1 1 0;min-width:0;height:36px;border-radius:8px;
+  background:var(--btn);color:var(--fg);font-size:13px;padding:0;touch-action:none}
+#krow button.m{color:var(--mute);font-size:15px}
+#krow button.on{background:var(--accent);color:#0a0a0c}
+#krow button:active{background:var(--btn-on)}
+#krow .sep{flex:0 0 1px;height:22px;background:var(--line)}
+
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .22s}
+#scrim.show{opacity:1;pointer-events:auto}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:0 auto;
+  background:#141418;border-radius:18px 18px 0 0;border-top:1px solid var(--line);
+  padding:10px calc(var(--sar) + 20px) calc(var(--sab) + 20px) calc(var(--sal) + 20px);
+  transform:translate3d(0,105%,0);transition:transform .26s cubic-bezier(.2,.8,.2,1);
+  max-height:calc(100dvh - var(--sat) - 56px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#sheet.show{transform:translate3d(0,0,0)}
+.grab{width:36px;height:4px;border-radius:2px;background:rgba(255,255,255,.18);margin:0 auto 14px}
+#sheet h2{position:sticky;top:-10px;z-index:1;background:#141418;padding:8px 0;margin:0 0 6px;font-size:15px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+#done{appearance:none;border:0;background:none;color:var(--accent);font-size:15px;padding:4px 0 4px 12px}
+.sl{display:block;margin:0 0 16px}
+.sl .top{display:flex;justify-content:space-between;margin-bottom:8px;font-size:13.5px}
+.sl output{color:var(--mute);font:12px ui-monospace,Menlo,monospace}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;margin:0;touch-action:none}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(255,255,255,.12)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:#f2f2f5;margin-top:-10px;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.12)}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:#f2f2f5}
+.tg{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-top:1px solid var(--line);font-size:13.5px}
+.tg input{-webkit-appearance:none;appearance:none;width:44px;height:26px;border-radius:13px;background:rgba(255,255,255,.14);
+  position:relative;margin:0;transition:background .18s;flex:none}
+.tg input::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#f2f2f5;transition:transform .18s}
+.tg input:checked{background:#30a46c}
+.tg input:checked::after{transform:translateX(18px)}
+/* ---- minimap ---- */
+#mm{position:absolute;left:calc(var(--sal) + 10px);right:calc(var(--sar) + 10px);top:calc(var(--sat) + 3px);touch-action:none}
+#mm.off{display:none}
+#mmHead{height:24px;display:flex;align-items:center;gap:8px;padding:0 78px 0 2px;margin-bottom:4px}
+#mmName{font-size:11.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;transition:color .2s}
+#mmName.cur{color:var(--fg)}
+#mmDots{display:flex;align-items:center;flex:none;padding:6px 2px}
+#mmDots i{display:block;width:5px;height:5px;border-radius:3px;margin:0 2.5px;background:rgba(255,255,255,.2);transition:width .2s,background .2s}
+#mmDots i.sel{width:13px;background:rgba(255,255,255,.62)}
+#mmDots i.cur{background:var(--accent);box-shadow:0 0 6px rgba(122,162,255,.7)}
+#mmDots i.sel.cur{background:#a9c2ff}
+#mmTog{appearance:none;border:0;background:none;margin-left:auto;padding:4px 6px;color:var(--mute);display:flex;flex:none}
+#mmTog svg,#mmPill svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#mmView{position:relative;height:min(27vh,60vw);border-radius:12px;overflow:hidden;
+  background:rgba(255,255,255,.025);border:1px solid var(--line);box-shadow:0 8px 26px rgba(0,0,0,.45);contain:strict}
+#mmIn{position:absolute;inset:0;will-change:transform}
+#mmCv{position:absolute;left:0;top:0;width:100%;height:100%;transition:opacity .25s}
+#mmCv.stale{opacity:.32}
+#mmCur{position:absolute;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle,#fff 0 2px,rgba(122,162,255,.95) 2.5px,rgba(122,162,255,.35) 4.5px,rgba(122,162,255,0) 7px);
+  will-change:transform;opacity:0;transition:opacity .15s}
+#mmCur.on{opacity:1}
+#mmArr{position:absolute;left:0;top:0;width:16px;height:16px;margin:-8px 0 0 -8px;pointer-events:none;opacity:0;transition:opacity .2s;will-change:transform}
+#mmArr.on{opacity:.85}
+#mmArr svg{width:16px;height:16px;fill:var(--accent);filter:drop-shadow(0 0 4px rgba(122,162,255,.8))}
+#mmRip{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;pointer-events:none;opacity:0;
+  border:1.5px solid rgba(190,210,255,.9);box-shadow:0 0 12px rgba(122,162,255,.6),inset 0 0 10px rgba(122,162,255,.35)}
+#mmHint{position:absolute;left:0;right:0;bottom:7px;text-align:center;font-size:10px;color:var(--mute);opacity:.75;pointer-events:none;padding:0 10px;display:none}
+#mmHint.on{display:block}
+#mmPill{display:none;appearance:none;margin:2px auto 0;max-width:58vw;height:24px;padding:0 10px 0 8px;border-radius:999px;
+  align-items:center;gap:5px;background:rgba(30,30,36,.82);border:1px solid var(--line);color:var(--mute);font-size:11px;
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+#mmPill span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mm.col #mmHead,#mm.col #mmView{display:none}
+#mm.col{left:calc(var(--sal) + 80px);right:calc(var(--sar) + 80px)}
+#mm.col #mmPill{display:flex}
+#meta{margin-top:10px;color:var(--mute);font:11px/1.5 ui-monospace,Menlo,monospace;opacity:.7;word-break:break-all}
+
+/* ---- landscape (html.land): two thumb rails around a full-height pad with the live preview behind it ---- */
+:root{--rw:104px}
+.rail,#pvName,#seg,#pv,#zoom{display:none}
+.land #bar,.land #mm,.land #media{display:none}
+.land .rail{display:flex}
+.land #pv,.land #pvName,.land #seg{display:block}
+.land #status{right:auto;left:50%;transform:translateX(-50%)}
+#pv{position:absolute;left:calc(var(--rw) + var(--sal));right:calc(var(--rw) + var(--sar));
+  top:calc(var(--sat) + 42px);bottom:calc(var(--sab) + 8px);pointer-events:none;contain:strict}
+#pvIn{position:absolute;inset:0;will-change:transform}
+#pvCv{position:absolute;left:0;top:0;width:100%;height:100%;opacity:1;transition:opacity .2s}
+#pvCv.stale{opacity:.5}
+#pvCur{position:absolute;left:0;top:0;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle,#fff 0 2.5px,rgba(122,162,255,.95) 3px,rgba(122,162,255,.35) 6px,rgba(122,162,255,0) 9px);
+  will-change:transform;opacity:0;transition:opacity .15s}
+#pvCur.on{opacity:1}
+#pvArr{position:absolute;left:0;top:0;width:18px;height:18px;margin:-9px 0 0 -9px;pointer-events:none;opacity:0;transition:opacity .2s;will-change:transform}
+#pvArr.on{opacity:.85}
+#pvArr svg{width:18px;height:18px;fill:var(--accent);filter:drop-shadow(0 0 4px rgba(122,162,255,.8))}
+.rail{position:absolute;top:0;bottom:0;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:8px;
+  padding-top:calc(var(--sat) + 10px);padding-bottom:calc(var(--sab) + 30px);background:rgba(255,255,255,.018);touch-action:none}
+/* side placement: each rail pads for the safe area on the side it sits on */
+#railL,.lefty #railR{left:0;right:auto;width:calc(var(--rw) + var(--sal));padding-left:calc(var(--sal) + 8px);padding-right:8px;
+  border-right:1px solid var(--line);border-left:0}
+#railR,.lefty #railL{right:0;left:auto;width:calc(var(--rw) + var(--sar));padding-right:calc(var(--sar) + 8px);padding-left:8px;
+  border-left:1px solid var(--line);border-right:0}
+.rail .b{min-width:0;flex:none}
+.rail .tall{height:auto;flex:0 1 150px;min-height:76px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;line-height:1.7;text-align:center}
+#rBtnR{flex-basis:128px}
+.rail .row{display:flex;gap:6px}
+.rail .row .b{flex:1 1 0;height:44px}
+.rail .med{gap:2px;padding:0;border-radius:12px;background:var(--btn)}
+.rail .med .b{background:transparent;border-radius:10px}
+.rail .med .b.on{background:var(--btn-on)}
+.rail .med .b svg{width:17px;height:17px;fill:currentColor;stroke:none}
+#rSet{margin-bottom:auto;height:36px;background:transparent;opacity:.75}
+#rSet svg{width:19px;height:19px}
+#lScroll{position:relative;flex:0 1 112px;min-height:56px;border-radius:12px;background:var(--btn);overflow:hidden;touch-action:none;transition:background .08s}
+#lScroll.on{background:var(--btn-on)}
+#lScrollIn{position:absolute;left:24%;right:24%;top:-18px;bottom:-18px;will-change:transform;
+  background:repeating-linear-gradient(to bottom,rgba(255,255,255,.13) 0 1.5px,transparent 1.5px 9px)}
+#lScroll span{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);opacity:.7}
+#pvName{position:absolute;top:calc(var(--sat) + 8px);left:calc(var(--rw) + var(--sal) + 10px);max-width:30vw;height:30px;
+  appearance:none;border:1px solid var(--line);border-radius:999px;padding:0 12px;background:rgba(30,30,36,.82);color:var(--mute);
+  font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);touch-action:none}
+#pvName.cur{color:var(--fg)}
+#pvName i{font-style:normal;color:var(--mute);opacity:.75;margin-left:6px}
+#seg{position:absolute;top:calc(var(--sat) + 8px);right:calc(var(--rw) + var(--sar) + 10px);height:30px;padding:2px;border-radius:999px;
+  background:rgba(30,30,36,.82);border:1px solid var(--line);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);touch-action:none;white-space:nowrap}
+#seg button{appearance:none;border:0;height:24px;padding:0 12px;border-radius:999px;background:transparent;color:var(--mute);font-size:11.5px}
+#seg button.on{background:var(--btn-on);color:var(--fg)}
+/* landscape typing: rails and pad give way to a magnified live view above the key row */
+.land .kbo #pad{visibility:hidden}
+.land .kbo .rail,.land .kbo #pvName,.land .kbo #seg,.land .kbo #status{display:none}
+.land .kbo #zoom{display:block}
+#zoom{position:fixed;left:0;right:0;top:0;height:100%;background:#000;will-change:transform;
+  padding:var(--sat) var(--sar) 0 var(--sal)}
+#zImg{display:block;width:100%;height:100%;object-fit:contain;visibility:hidden}
+#zImg.on{visibility:visible}
+#zPh{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-size:12px;color:var(--mute);opacity:0;transition:opacity .3s;padding:0 20px}
+#zPh.on{opacity:.75}
+</style>
+<script>
+/* pick the layout before first paint so a sideways launch never flashes the portrait UI */
+(function () {
+  var r = document.documentElement, s = {};
+  try { s = JSON.parse(localStorage.getItem('touchpad.settings.v1') || '{}'); } catch (_) {}
+  if (innerWidth > innerHeight && innerHeight <= 500) r.classList.add('land');
+  if (s.lefty) r.classList.add('lefty');
+  if (s.pointMode) r.classList.add('point');
+})();
+</script>
+</head>
+<body>
+<div id="pad">
+  <div id="pv"><div id="pvIn"><canvas id="pvCv"></canvas><div id="pvCur"></div>
+    <div id="pvArr"><svg viewBox="0 0 16 16"><path d="M15 8L4 2.5 6.5 8 4 13.5z"/></svg></div></div></div>
+  <div id="hint"><b>Glidepad</b><span>1 finger move · tap click · tap-tap-hold drag<br>2 fingers scroll · 2-finger tap right-click<br>3 fingers ← → spaces · ↑ Mission Control</span></div>
+  <div id="glow"></div>
+  <canvas id="fx" aria-hidden="true"></canvas>
+</div>
+
+<div id="mm" class="off">
+  <div id="mmHead"><span id="mmName"></span><span id="mmDots"></span>
+    <button id="mmTog" aria-label="Collapse minimap"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button></div>
+  <div id="mmView"><div id="mmIn"><canvas id="mmCv"></canvas><div id="mmCur"></div>
+    <div id="mmArr"><svg viewBox="0 0 16 16"><path d="M15 8L4 2.5 6.5 8 4 13.5z"/></svg></div><div id="mmRip"></div></div>
+    <div id="mmHint">Grant Screen Recording on the Mac for live preview</div></div>
+  <button id="mmPill" aria-label="Expand minimap"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span id="mmPName">Minimap</span></button>
+</div>
+
+<div id="status"><span id="dot"></span><span id="rtt">—</span></div>
+
+<div id="media" aria-label="Media controls">
+  <div id="mLbl"></div>
+  <button class="b" id="mPrev" aria-label="Seek back"><svg viewBox="0 0 24 24"><path d="M11.5 5v14L2 12zM21.5 5v14L12 12z"/></svg></button>
+  <button class="b" id="mPlay" aria-label="Space (play/pause)"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM15 5h2.5v14H15zM19.5 5H22v14h-2.5z"/></svg></button>
+  <button class="b" id="mNext" aria-label="Seek forward"><svg viewBox="0 0 24 24"><path d="M12.5 5v14L22 12zM2.5 5v14L12 12z"/></svg></button>
+</div>
+
+<div id="bar">
+  <button class="b" id="btnKb" aria-label="Keyboard"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></button>
+  <button class="b" id="btnL" aria-label="Left button">Left</button>
+  <button class="b" id="btnR" aria-label="Right button">Right</button>
+  <button class="b" id="btnSet" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</div>
+
+<div id="railL" class="rail">
+  <div id="lScroll" aria-label="Scroll strip"><div id="lScrollIn"></div><span>Scroll</span></div>
+  <button class="b tall" id="lBtnL" aria-label="Left click">Left<br>click</button>
+</div>
+<div id="railR" class="rail">
+  <button class="b" id="rSet" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  <div class="row">
+    <button class="b" id="rKb" aria-label="Keyboard"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></button>
+    <button class="b" id="rDisp" aria-label="Next display"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/></svg></button>
+  </div>
+  <div class="row med">
+    <button class="b" id="rPrev" aria-label="Seek back"><svg viewBox="0 0 24 24"><path d="M11.5 5v14L2 12zM21.5 5v14L12 12z"/></svg></button>
+    <button class="b" id="rPlay" aria-label="Space (play/pause)"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM15 5h2.5v14H15zM19.5 5H22v14h-2.5z"/></svg></button>
+    <button class="b" id="rNext" aria-label="Seek forward"><svg viewBox="0 0 24 24"><path d="M12.5 5v14L22 12zM2.5 5v14L12 12z"/></svg></button>
+  </div>
+  <button class="b tall" id="rBtnR" aria-label="Right click">Right<br>click</button>
+</div>
+<button id="pvName" aria-label="Next display"><span id="pvN"></span><i id="pvC"></i></button>
+<div id="seg" role="group" aria-label="Pad mode"><button data-pm="0">Trackpad</button><button data-pm="1">Point</button></div>
+<div id="zoom"><img id="zImg" alt=""><div id="zPh">Zoom view needs Screen Recording on the Mac</div></div>
+
+<input id="kb" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="send" inputmode="text" aria-label="Keyboard input">
+
+<div id="krow">
+  <button data-k="53">esc</button>
+  <button data-k="48">tab</button>
+  <span class="sep"></span>
+  <button data-k="123">←</button>
+  <button data-k="125">↓</button>
+  <button data-k="126">↑</button>
+  <button data-k="124">→</button>
+  <span class="sep"></span>
+  <button class="m" data-m="1">⌘</button>
+  <button class="m" data-m="4">⌥</button>
+  <button class="m" data-m="8">⌃</button>
+  <button class="m" data-m="2">⇧</button>
+  <button class="m" id="kclose" aria-label="Hide keyboard">⌄</button>
+</div>
+
+<div id="scrim"></div>
+<div id="sheet" role="dialog" aria-label="Settings">
+  <div class="grab"></div>
+  <h2>Settings <button id="done">Done</button></h2>
+  <label class="sl"><div class="top"><span>Sensitivity</span><output id="o_sens"></output></div><input type="range" id="s_sens" min="0.4" max="4" step="0.05"></label>
+  <label class="sl"><div class="top"><span>Acceleration</span><output id="o_accel"></output></div><input type="range" id="s_accel" min="0" max="3" step="0.05"></label>
+  <label class="sl"><div class="top"><span>Scroll speed</span><output id="o_scroll"></output></div><input type="range" id="s_scroll" min="0.3" max="5" step="0.05"></label>
+  <label class="tg"><span>Natural scrolling</span><input type="checkbox" id="t_natural"></label>
+  <label class="tg"><span>Tap to click</span><input type="checkbox" id="t_tap"></label>
+  <label class="tg"><span>Haptics</span><input type="checkbox" id="t_haptics"></label>
+  <label class="tg"><span>Always show play/seek bar</span><input type="checkbox" id="t_mediaAlways"></label>
+  <label class="tg"><span>Glow effects</span><input type="checkbox" id="t_fx"></label>
+  <label class="tg"><span>Show minimap</span><input type="checkbox" id="t_minimap"></label>
+  <label class="tg"><span>Left-handed (landscape)</span><input type="checkbox" id="t_lefty"></label>
+  <div id="meta"></div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const LE = true;
+const now = () => performance.now();
+
+/* ---------------- settings ---------------- */
+const KEY_SETTINGS = 'touchpad.settings.v1';
+const DEF = { sens: 1.5, accel: 1.1, scroll: 1.8, natural: true, tap: true, haptics: true, mediaAlways: true, fx: true, minimap: true, mmCollapsed: false, lefty: false, pointMode: false };
+const S = Object.assign({}, DEF);
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY_SETTINGS) || '{}')); } catch (_) {}
+// Reduced motion: effects default off unless the user has switched them on themselves.
+if (!S.fxUser && window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) S.fx = false;
+const save = () => { try { localStorage.setItem(KEY_SETTINGS, JSON.stringify(S)); } catch (_) {} };
+const SPEED_CAP = 2.5;      // px/ms (CSS px), where acceleration stops growing
+const TAP_MS = 200, TAP_PX2 = 64, DOUBLE_MS = 250, DRAG_PX2 = 9, SCROLL_PX2 = 100, TWO_TAP_MS = 300;
+// Gain is applied to CSS px of finger travel and never to pad size, so a rotated (wider) pad keeps the same feel.
+const SWIPE_PX = 60, INERTIA_TAU = 325, INERTIA_MIN = 0.12, INERTIA_STOP = 0.015, INERTIA_VMAX = 8;
+
+/* ---------------- wire: preallocated buffers ---------------- */
+function mk(n, type) { const b = new ArrayBuffer(n), v = new DataView(b); v.setUint8(0, type); return v; }
+const moveV = mk(9, 0x01), downV = mk(2, 0x02), upV = mk(2, 0x03), clickV = mk(3, 0x04),
+      scrV = mk(9, 0x05), keyV = mk(4, 0x08), pingV = mk(5, 0x09);
+const moveB = moveV.buffer, downB = downV.buffer, upB = upV.buffer, clickB = clickV.buffer,
+      scrB = scrV.buffer, keyB = keyV.buffer, pingB = pingV.buffer;
+const textU8 = new Uint8Array(8192); textU8[0] = 0x07;
+const textDst = textU8.subarray(1);
+const enc = new TextEncoder();
+
+let ws = null, open = false;
+const R = document.documentElement;
+let land = R.classList.contains('land');   // landscape layout (see applyMode)
+
+// Pending (coalesced) motion, only used while the socket has a backlog.
+let pmx = 0, pmy = 0, psx = 0, psy = 0, flushTimer = 0;
+function sendMove(dx, dy) {
+  if (!open) return;
+  pmx += dx; pmy += dy;
+  if (ws.bufferedAmount > 0) { armFlush(); return; }
+  moveV.setFloat32(1, pmx, LE); moveV.setFloat32(5, pmy, LE); ws.send(moveB); pmx = pmy = 0;
+}
+function sendScroll(dx, dy) {
+  if (!open) return;
+  psx += dx; psy += dy;
+  if (ws.bufferedAmount > 0) { armFlush(); return; }
+  scrV.setFloat32(1, psx, LE); scrV.setFloat32(5, psy, LE); ws.send(scrB); psx = psy = 0;
+}
+function armFlush() { if (!flushTimer) flushTimer = setTimeout(softFlush, 8); }
+function softFlush() {
+  flushTimer = 0;
+  if (!open) { pmx = pmy = psx = psy = 0; return; }
+  if (ws.bufferedAmount > 0) { armFlush(); return; }
+  flushNow();
+}
+// Force out any coalesced motion (before discrete events so ordering is preserved).
+function flushNow() {
+  if (!open) { pmx = pmy = psx = psy = 0; return; }
+  if (pmx !== 0 || pmy !== 0) { moveV.setFloat32(1, pmx, LE); moveV.setFloat32(5, pmy, LE); ws.send(moveB); pmx = pmy = 0; }
+  if (psx !== 0 || psy !== 0) { scrV.setFloat32(1, psx, LE); scrV.setFloat32(5, psy, LE); ws.send(scrB); psx = psy = 0; }
+}
+function btnDown(b) { if (!open) return; flushNow(); downV.setUint8(1, b); ws.send(downB); }
+function btnUp(b)   { if (!open) return; flushNow(); upV.setUint8(1, b); ws.send(upB); }
+function click(b, n) { buzz(); if (!open) return; flushNow(); clickV.setUint8(1, b); clickV.setUint8(2, n); ws.send(clickB); }
+function key(code, m) { if (!open) return; flushNow(); keyV.setUint16(1, code, LE); keyV.setUint8(3, m); ws.send(keyB); }
+function sendText(s) {
+  if (!open || !s) return;
+  flushNow();
+  while (s) {
+    const r = enc.encodeInto(s, textDst);
+    if (!r.read) break;
+    ws.send(textU8.subarray(0, 1 + r.written));
+    s = s.slice(r.read);
+  }
+}
+const UA = navigator.userActivation;
+function buzz() {
+  if (!S.haptics || !navigator.vibrate || (UA && !UA.hasBeenActive)) return;
+  try { navigator.vibrate(8); } catch (_) {}
+}
+
+/* ---------------- connection ---------------- */
+const dot = $('dot'), rttEl = $('rtt');
+const DELAYS = [60, 250, 500, 1000, 2000, 3000, 5000];
+let retry = 0, rTimer = 0, pingId = 0, pingAt = 0, lastPong = 0;
+function wsUrl() {
+  const q = new URLSearchParams(location.search).get('ws');
+  if (q) return q;
+  const u = new URL(location.pathname.replace(/\/?$/, '/') + 'ws', location.href); u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return u.href;
+}
+function setDot(c) { dot.className = c; }
+function connect() {
+  clearTimeout(rTimer); rTimer = 0;
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  setDot('wait');
+  let s;
+  try { s = new WebSocket(wsUrl()); } catch (_) { schedule(); return; }
+  s.binaryType = 'arraybuffer';
+  ws = s;
+  s.onopen = () => {
+    if (ws !== s) return;
+    open = true; retry = 0; setDot('ok'); lastPong = now(); ping(); updateMeta(); renderMedia(); mmSync(); zSync();
+  };
+  s.onmessage = e => {
+    const d = e.data;
+    if (!(d instanceof ArrayBuffer) || d.byteLength < 2) return;
+    const v = new DataView(d);
+    const ty = v.getUint8(0);
+    if (ty === 0x10) { if (d.byteLength >= 13) mmCursor(v.getFloat32(1, LE), v.getFloat32(5, LE), v.getUint32(9, LE)); return; }
+    if (ty === 0x0F) { if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
+    if (ty === 0x13) { if (d.byteLength > 17) zFrame(d); return; }
+    if (ty === 0x0E) { mmDisplays(d); return; }
+    if (v.getUint8(0) === 0x0C) { setMedia(v.getUint8(1) === 1, new TextDecoder().decode(new Uint8Array(d, 2))); return; }
+    if (d.byteLength !== 5) return;
+    if (v.getUint8(0) !== 0x09 || v.getUint32(1, LE) !== pingId) return;
+    lastPong = now();
+    rttEl.textContent = Math.round(lastPong - pingAt) + ' ms';
+  };
+  s.onclose = () => { if (ws !== s) return; drop(); };
+  s.onerror = () => { if (ws === s) drop(); };
+}
+function drop() {
+  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false;
+  pmx = pmy = psx = psy = 0;
+  if (s) { s.onopen = s.onclose = s.onerror = s.onmessage = null; try { s.close(); } catch (_) {} }
+  setDot(''); rttEl.textContent = '—'; updateMeta();
+  schedule();
+}
+function schedule() {
+  if (rTimer || document.hidden) return;
+  rTimer = setTimeout(connect, DELAYS[Math.min(retry++, DELAYS.length - 1)]);
+}
+function ping() {
+  if (!open) return;
+  pingId = (pingId + 1) >>> 0;
+  pingV.setUint32(1, pingId, LE);
+  pingAt = now();
+  ws.send(pingB);
+}
+setInterval(() => {
+  if (!open) return;
+  if (now() - lastPong > 6500) { drop(); return; }  // half-open socket: reconnect
+  ping();
+}, 2000);
+function wake() { retry = 0; if (!open) connect(); else ping(); requestWake(); }
+document.addEventListener('visibilitychange', () => {
+  mmSync(); zSync();
+  if (document.hidden) { releaseAll(); return; }
+  wake();
+});
+window.addEventListener('pageshow', e => { if (e.persisted) wake(); });
+window.addEventListener('online', wake);
+window.addEventListener('focus', () => { if (!open) wake(); });
+
+/* screen wake lock (needs a secure context; silently skipped otherwise) */
+let wl = null;
+async function requestWake() {
+  if (!('wakeLock' in navigator) || document.hidden || wl) return;
+  try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => { wl = null; }); } catch (_) {}
+}
+
+/* ---------------- touchpad gestures ---------------- */
+const pad = $('pad'), glow = $('glow'), hint = $('hint');
+const IDLE = 0, ONE = 1, MOVE = 2, DRAG = 3, TWO = 4, SCROLL = 5, THREE = 6, DONE = 7, PT = 8;
+let st = IDLE;
+let t0 = 0, sx = 0, sy = 0, lx = 0, ly = 0, lt = 0, maxD2 = 0, spd = 0;
+let lastTapT = -1e9, lastTapX = 0, lastTapY = 0, tapCount = 0, dragArmed = false;
+let t2 = 0, cx0 = 0, cy0 = 0, clx = 0, cly = 0, vx = 0, vy = 0, lastScrollT = 0, swiped = false;
+let cxv = 0, cyv = 0, hinted = false, fxSp = 0;
+
+function centroid(tt, n) {
+  let x = 0, y = 0;
+  for (let i = 0; i < n; i++) { const t = tt[i]; x += t.clientX; y += t.clientY; }
+  cxv = x / n; cyv = y / n;
+}
+function glowAt(x, y) { glow.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)'; }
+
+function onStart(e) {
+  if (kbOpen && performance.now() - kbFocusAt > 800 && !kbVisible()) kb.blur(); // stale focus: never re-raise the keyboard
+  e.preventDefault();
+  stopInertia();
+  if (!hinted) { hinted = true; hint.classList.add('gone'); }
+  if (!open && !rTimer) wake();
+  const tt = e.targetTouches, n = tt.length, ts = e.timeStamp;
+  if (st === DRAG || st === DONE) return;          // ignore extra fingers mid-drag / after cancel
+  if (n === 1 && st === IDLE) {
+    const t = tt[0];
+    t0 = lt = ts; sx = lx = t.clientX; sy = ly = t.clientY; maxD2 = 0; spd = 0;
+    dragArmed = S.tap && !held[0] && !held[1] && ts - lastTapT < DOUBLE_MS &&
+                Math.abs(sx - lastTapX) < 60 && Math.abs(sy - lastTapY) < 60;
+    st = ONE;
+    if (land && S.pointMode) { st = PT; ptX = sx; ptY = sy; ptCancel(); ptSend(); }  // absolute: jump there now
+    glowAt(sx, sy); glow.classList.add('on');
+    fxBreak(0); fxPoint(0, sx, sy, ts, 0, 0);
+  } else if (n === 2 && st !== THREE) {
+    flushNow(); ptCancel();
+    centroid(tt, 2); cx0 = clx = cxv; cy0 = cly = cyv; t2 = lt = ts; vx = vy = 0;
+    st = TWO; glow.classList.remove('on');
+  } else if (n === 3) {
+    centroid(tt, 3); cx0 = cxv; cy0 = cyv; swiped = false;
+    st = THREE; glow.classList.remove('on');
+  } else if (n >= 4) {
+    st = DONE; glow.classList.remove('on');
+  }
+}
+
+function onMove(e) {
+  e.preventDefault();
+  const tt = e.targetTouches, n = tt.length, ts = e.timeStamp;
+  if (st === PT) {
+    if (n < 1) return;
+    const t = tt[0], x = t.clientX, y = t.clientY;
+    if (x === ptX && y === ptY) return;
+    const ax = x - sx, ay = y - sy, d2 = ax * ax + ay * ay, dt = ts - lt;
+    if (d2 > maxD2) maxD2 = d2;
+    const v = Math.sqrt((x - ptX) * (x - ptX) + (y - ptY) * (y - ptY)) / (dt > 1 ? dt : 1);
+    spd += (v - spd) * 0.45; lt = ts;
+    ptX = x; ptY = y;
+    if (!ptRaf) ptRaf = requestAnimationFrame(ptSend);  // at most one TELEPORT per frame
+    glowAt(x, y);
+    fxPoint(0, x, y, ts, spd, 0);
+  } else if (st === ONE || st === MOVE || st === DRAG) {
+    if (n < 1) return;
+    const t = tt[0], x = t.clientX, y = t.clientY;
+    const dx = x - lx, dy = y - ly;
+    if (dx === 0 && dy === 0) return;
+    const dt = ts - lt; lx = x; ly = y; lt = ts;
+    glowAt(x, y);
+    const ax = x - sx, ay = y - sy, d2 = ax * ax + ay * ay;
+    if (d2 > maxD2) maxD2 = d2;
+    if (st === ONE) {
+      if (dragArmed) {
+        if (d2 <= DRAG_PX2) return;                 // wait for intent before pressing
+        btnDown(0); st = DRAG; buzz();
+      } else if (d2 > TAP_PX2) st = MOVE;
+    }
+    // velocity-based acceleration on CSS px (DPR-independent), smoothed
+    const v = Math.sqrt(dx * dx + dy * dy) / (dt > 1 ? dt : 1);
+    spd += (v - spd) * 0.45;
+    const g = S.sens * (1 + S.accel * (spd < SPEED_CAP ? spd : SPEED_CAP));
+    sendMove(dx * g, dy * g);
+    fxPoint(0, x, y, ts, spd, st === DRAG ? 1 : 0);
+  } else if (st === TWO || st === SCROLL) {
+    if (n < 2) return;
+    centroid(tt, 2);
+    if (st === TWO) {
+      const ax = cxv - cx0, ay = cyv - cy0;
+      if (ax * ax + ay * ay < SCROLL_PX2) return;
+      st = SCROLL; fxBreak(1); fxBreak(2); fxSp = 0;
+    }
+    const dx = cxv - clx, dy = cyv - cly;
+    const dt = ts - lt; clx = cxv; cly = cyv; lt = ts;
+    const k = S.natural ? S.scroll : -S.scroll;
+    const ox = dx * k, oy = dy * k;
+    sendScroll(ox, oy);
+    if (dt > 0) {
+      const a = dt >= 12 ? 0.55 : 0.35;
+      vx += (ox / dt - vx) * a; vy += (oy / dt - vy) * a;
+    }
+    lastScrollT = ts;
+    if (S.fx) {
+      if (dt > 0) fxSp += (Math.sqrt(dx * dx + dy * dy) / dt - fxSp) * 0.4;
+      fxPoint(1, tt[0].clientX, tt[0].clientY, ts, fxSp, 2);
+      fxPoint(2, tt[1].clientX, tt[1].clientY, ts, fxSp, 2);
+    }
+  } else if (st === THREE) {
+    if (n < 3 || swiped) return;
+    centroid(tt, 3);
+    const ax = cxv - cx0, ay = cyv - cy0, aax = Math.abs(ax), aay = Math.abs(ay);
+    if (aax > SWIPE_PX && aax > aay * 1.3) { key(ax < 0 ? 124 : 123, 8); swiped = true; buzz(); fxEvent(3, cx0, cy0, ts, ax < 0 ? -1 : 1, 0); }
+    else if (ay < -SWIPE_PX && aay > aax * 1.3) { key(126, 8); swiped = true; buzz(); fxEvent(3, cx0, cy0, ts, 0, -1); }
+  }
+}
+
+function onEnd(e) {
+  e.preventDefault();
+  const n = e.targetTouches.length, ts = e.timeStamp, cancel = e.type === 'touchcancel';
+  if (st === PT) {
+    if (n === 0) {
+      if (ptRaf) { ptCancel(); ptSend(); }               // land exactly where the finger lifted
+      if (!cancel && S.tap && !held[0] && !held[1] && ts - t0 < TAP_MS && maxD2 < TAP_PX2) {
+        tapCount = dragArmed ? (tapCount < 3 ? tapCount + 1 : 3) : 1;
+        click(0, tapCount);
+        fxEvent(1, sx, sy, ts, tapCount, 0);
+        lastTapT = ts; lastTapX = sx; lastTapY = sy;
+      } else { lastTapT = -1e9; tapCount = 0; }
+    }
+  } else if (st === ONE || st === MOVE) {
+    if (n === 0) {
+      flushNow();
+      if (st === ONE && !cancel && S.tap && !held[0] && !held[1] && ts - t0 < TAP_MS && maxD2 < TAP_PX2) {
+        tapCount = dragArmed ? (tapCount < 3 ? tapCount + 1 : 3) : 1;
+        click(0, tapCount);
+        fxEvent(1, sx, sy, ts, tapCount, 0);
+        lastTapT = ts; lastTapX = sx; lastTapY = sy;
+      } else { lastTapT = -1e9; tapCount = 0; }
+    }
+  } else if (st === DRAG) {
+    if (n === 0) { btnUp(0); lastTapT = -1e9; tapCount = 0; }
+  } else if (st === TWO) {
+    if (n < 2) {
+      if (!cancel && S.tap && ts - t2 < TWO_TAP_MS) { click(1, 1); fxEvent(2, cx0, cy0, ts, 1, 0); }
+      st = DONE;
+    }
+  } else if (st === SCROLL) {
+    if (n < 2) {
+      flushNow();
+      if (!cancel && ts - lastScrollT < 60) startInertia();
+      st = DONE;
+    }
+  }
+  if (n === 0) { st = IDLE; glow.classList.remove('on'); }
+}
+
+pad.addEventListener('touchstart', onStart, { passive: false });
+pad.addEventListener('touchmove', onMove, { passive: false });
+pad.addEventListener('touchend', onEnd, { passive: false });
+pad.addEventListener('touchcancel', onEnd, { passive: false });
+
+/* ---------------- glow trail effects ----------------
+   Touch handlers only write into preallocated ring buffers (fxPoint / fxEvent).
+   One rAF loop draws everything and stops itself once the last trail has faded. */
+const fxCv = $('fx'), fctx = fxCv.getContext('2d');
+const FX_N = 96, FX_TR = 3, FX_LIFE = 350, FX_EV = 8, FX_BK = 16, TAU = Math.PI * 2;
+const fxX = new Float32Array(FX_TR * FX_N), fxY = new Float32Array(FX_TR * FX_N),
+      fxT = new Float64Array(FX_TR * FX_N), fxS = new Float32Array(FX_TR * FX_N),
+      fxM = new Uint8Array(FX_TR * FX_N), fxB = new Uint8Array(FX_TR * FX_N);
+const fxHead = new Int32Array(FX_TR), fxCnt = new Int32Array(FX_TR), fxBrk = new Uint8Array(FX_TR);
+const fxIdx = new Int32Array(FX_N);
+// events: 1 tap ripple, 2 right-click ripple, 3 three-finger streak
+const evK = new Uint8Array(FX_EV), evX = new Float32Array(FX_EV), evY = new Float32Array(FX_EV),
+      evT = new Float64Array(FX_EV), evA = new Float32Array(FX_EV), evB = new Float32Array(FX_EV);
+let evHead = 0, fxRaf = 0, fxW = 0, fxH = 0, fxDpr = 1;
+
+// palettes: [mode][layer][speed bucket]; mode 0 move (cyan -> violet -> magenta), 1 drag (amber), 2 scroll (teal)
+const HUE = [[192, 118], [44, -18], [166, 24]];
+const LAYER_L = [[56, 64, 86], [52, 60, 84], [50, 60, 84]];
+const PAL = HUE.map(([h0, dh], m) => LAYER_L[m].map(l => {
+  const a = [];
+  for (let b = 0; b < FX_BK; b++) a.push('hsl(' + Math.round(h0 + dh * b / (FX_BK - 1)) + ',100%,' + l + '%)');
+  return a;
+}));
+function sprite(h) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'hsla(' + h + ',100%,96%,1)');
+  r.addColorStop(0.22, 'hsla(' + h + ',100%,72%,.55)');
+  r.addColorStop(1, 'hsla(' + h + ',100%,60%,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  return c;
+}
+const SPR = [sprite(200), sprite(38), sprite(170)], SPR_TAP = SPR[0], SPR_RIGHT = sprite(330);
+const RIPPLE = [null, ['hsl(198,100%,62%)', 'hsl(198,100%,88%)'], ['hsl(330,100%,62%)', 'hsl(330,100%,86%)']];
+const STREAK = ['hsl(266,100%,58%)', 'hsl(266,100%,68%)', 'hsl(266,100%,90%)'];
+
+function fxSize() {
+  const w = pad.clientWidth, h = pad.clientHeight, d = Math.min(window.devicePixelRatio || 1, 2);
+  if (w === fxW && h === fxH && d === fxDpr) return;
+  fxW = w; fxH = h; fxDpr = d;
+  fxCv.width = Math.round(w * d); fxCv.height = Math.round(h * d);
+}
+const onFxResize = () => { if (fxW) fxSize(); };
+window.addEventListener('resize', onFxResize);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', onFxResize);
+
+function fxKick() { if (!fxRaf) fxRaf = requestAnimationFrame(fxFrame); }
+function fxBreak(tr) { fxBrk[tr] = 1; }
+function fxPoint(tr, x, y, t, s, m) {
+  if (!S.fx) return;
+  const h = fxHead[tr], i = tr * FX_N + h;
+  fxX[i] = x; fxY[i] = y; fxT[i] = t; fxS[i] = s; fxM[i] = m; fxB[i] = fxBrk[tr]; fxBrk[tr] = 0;
+  fxHead[tr] = h + 1 === FX_N ? 0 : h + 1;
+  if (fxCnt[tr] < FX_N) fxCnt[tr]++;
+  fxKick();
+}
+function fxEvent(k, x, y, t, a, b) {
+  if (!S.fx) return;
+  const i = evHead; evHead = (evHead + 1) % FX_EV;
+  evK[i] = k; evX[i] = x; evY[i] = y; evT[i] = t; evA[i] = a; evB[i] = b;
+  fxKick();
+}
+function fxOff() {
+  if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
+  fxCnt.fill(0); evK.fill(0);
+  fxCv.width = fxCv.height = 0; fxW = fxH = 0;   // free the backing store
+}
+
+function fxFrame() {
+  fxRaf = 0;
+  if (!S.fx) { fxOff(); return; }
+  if (!fxW) fxSize();
+  const t = now(), c = fctx;
+  c.setTransform(fxDpr, 0, 0, fxDpr, 0, 0);
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+  c.clearRect(0, 0, fxW, fxH);
+  c.globalCompositeOperation = 'lighter';
+  let alive = false;
+  c.lineCap = 'butt';
+  for (let tr = 0; tr < FX_TR; tr++) if (drawTrail(c, tr, t)) alive = true;
+  c.lineCap = 'round';
+  for (let i = 0; i < FX_EV; i++) if (evK[i] && drawEvent(c, i, t)) alive = true;
+  c.globalAlpha = 1;
+  if (alive) fxRaf = requestAnimationFrame(fxFrame);   // nothing left -> canvas is clear and the loop stops
+}
+
+function drawTrail(c, tr, t) {
+  const n = fxCnt[tr]; if (!n) return false;
+  const base = tr * FX_N;
+  let m = 0, h = fxHead[tr];
+  for (let k = 0; k < n; k++) {                        // newest -> oldest, stop at age limit or stroke start
+    h = h === 0 ? FX_N - 1 : h - 1;
+    const i = base + h;
+    if (t - fxT[i] >= FX_LIFE) break;
+    fxIdx[m++] = i;
+    if (fxB[i]) break;
+  }
+  if (!m) { fxCnt[tr] = 0; return false; }
+  const scroll = tr > 0, W = scroll ? 3.6 : 5.6, aK = scroll ? 0.62 : 1;
+  const i0 = fxIdx[0], s0 = Math.min(fxS[i0] / 2.2, 1);
+  if (m > 1) {
+    // three passes: wide bloom, glow, hot core; each segment is a quadratic through midpoints
+    for (let L = 0; L < 3; L++) {
+      const wk = L === 0 ? 5.2 : L === 1 ? 2.2 : 0.85, ak = (L === 0 ? 0.14 : L === 1 ? 0.32 : 0.9) * aK;
+      for (let k = 0; k < m; k++) {                    // k: chronological index (0 = oldest)
+        const i = fxIdx[m - 1 - k];
+        const life = 1 - (t - fxT[i]) / FX_LIFE; if (life <= 0) continue;
+        const s = Math.min(fxS[i] / 2.2, 1), pos = (k + 1) / m;
+        c.lineWidth = W * (1 - 0.25 * s) * (0.15 + 0.85 * life) * (0.25 + 0.75 * pos) * wk;
+        c.globalAlpha = life * ak;
+        c.strokeStyle = PAL[fxM[i]][L][(s * (FX_BK - 1) + 0.5) | 0];
+        const x = fxX[i], y = fxY[i];
+        c.beginPath();
+        if (k === 0) {
+          const j = fxIdx[m - 2];
+          c.moveTo(x, y); c.lineTo((x + fxX[j]) * 0.5, (y + fxY[j]) * 0.5);
+        } else {
+          const p = fxIdx[m - k];                      // previous (older) point
+          c.moveTo((fxX[p] + x) * 0.5, (fxY[p] + y) * 0.5);
+          if (k === m - 1) c.lineTo(x, y);
+          else { const q = fxIdx[m - 2 - k]; c.quadraticCurveTo(x, y, (x + fxX[q]) * 0.5, (y + fxY[q]) * 0.5); }
+        }
+        c.stroke();
+      }
+    }
+  }
+  const life0 = 1 - (t - fxT[i0]) / FX_LIFE, r = (scroll ? 11 : 16) * (0.6 + 0.4 * life0) * (1 + 0.3 * s0);
+  c.globalAlpha = life0 * 0.85 * aK;
+  c.drawImage(SPR[fxM[i0]], fxX[i0] - r, fxY[i0] - r, r * 2, r * 2);
+  return true;
+}
+
+function drawEvent(c, i, t) {
+  const k = evK[i], age = t - evT[i], x = evX[i], y = evY[i];
+  if (k === 3) {
+    const LIFE = 460, p = age / LIFE; if (p >= 1) { evK[i] = 0; return false; }
+    const e = 1 - (1 - p) * (1 - p) * (1 - p), a = 1 - p, dx = evA[i], dy = evB[i];
+    const hd = 30 + 230 * e, td = 250 * p * p;
+    const x1 = x + dx * td, y1 = y + dy * td, x2 = x + dx * hd, y2 = y + dy * hd;
+    for (let L = 0; L < 3; L++) {
+      c.lineWidth = (L === 0 ? 54 : L === 1 ? 20 : 4.5) * (0.5 + 0.5 * a);
+      c.globalAlpha = (L === 0 ? 0.08 : L === 1 ? 0.24 : 0.85) * a;
+      c.strokeStyle = STREAK[L];
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    }
+    return true;
+  }
+  const LIFE = 440, n = evA[i] > 1 ? Math.min(evA[i], 3) : 1, col = RIPPLE[k];
+  let alive = false;
+  for (let q = 0; q < n; q++) {                        // double/triple click: staggered rings
+    const p = (age - q * 80) / LIFE;
+    if (p >= 1) continue;
+    alive = true;
+    if (p < 0) continue;
+    const e = 1 - (1 - p) * (1 - p) * (1 - p), a = 1 - p, r = 6 + 42 * e + q * 6;
+    c.globalAlpha = 0.2 * a; c.lineWidth = 10 * a + 2; c.strokeStyle = col[0];
+    c.beginPath(); c.arc(x, y, r, 0, TAU); c.stroke();
+    c.globalAlpha = 0.85 * a * a; c.lineWidth = 1.8; c.strokeStyle = col[1];
+    c.beginPath(); c.arc(x, y, r, 0, TAU); c.stroke();
+    if (q === 0 && p < 0.45) {
+      const f = 1 - p / 0.45, rr = 26 * (0.6 + 0.4 * f);
+      c.globalAlpha = f * f;
+      c.drawImage(k === 2 ? SPR_RIGHT : SPR_TAP, x - rr, y - rr, rr * 2, rr * 2);
+    }
+  }
+  if (!alive) evK[i] = 0;
+  return alive;
+}
+
+/* scroll inertia: exponential decay, integrated exactly per frame */
+let iRaf = 0, iLast = 0;
+function startInertia() {
+  const sp = Math.sqrt(vx * vx + vy * vy);
+  if (sp < INERTIA_MIN) return;
+  if (sp > INERTIA_VMAX) { vx *= INERTIA_VMAX / sp; vy *= INERTIA_VMAX / sp; }
+  iLast = now();
+  iRaf = requestAnimationFrame(iStep);
+}
+function iStep(ts) {
+  const dt = Math.min(ts - iLast, 50); iLast = ts;
+  if (dt <= 0) { iRaf = requestAnimationFrame(iStep); return; }
+  const d = Math.exp(-dt / INERTIA_TAU), f = INERTIA_TAU * (1 - d);
+  sendScroll(vx * f, vy * f);
+  vx *= d; vy *= d;
+  if (Math.abs(vx) + Math.abs(vy) < INERTIA_STOP || !open) { iRaf = 0; return; }
+  iRaf = requestAnimationFrame(iStep);
+}
+function stopInertia() { if (iRaf) { cancelAnimationFrame(iRaf); iRaf = 0; } vx = vy = 0; }
+
+/* ---------------- bottom bar ---------------- */
+function press(el, onDown, onUp) {
+  const down = e => { e.preventDefault(); onDown(e); };
+  const up = e => { e.preventDefault(); if (onUp) onUp(e); };
+  el.addEventListener('touchstart', down, { passive: false });
+  el.addEventListener('touchend', up, { passive: false });
+  el.addEventListener('touchcancel', up, { passive: false });
+  el.addEventListener('mousedown', down);
+  el.addEventListener('mouseup', up);
+  el.addEventListener('mouseleave', e => { if (el.classList.contains('on') && onUp) onUp(e); });
+}
+const held = [null, null];   // element holding each mouse button down (bar or rail), or null
+function holdButton(el, b) {
+  press(el,
+    () => { if (held[b]) return; held[b] = el; el.classList.add('on'); buzz(); btnDown(b); },
+    () => { if (held[b] !== el) return; held[b] = null; el.classList.remove('on'); btnUp(b); });
+}
+/* ---------------- media controls (shown while the Mac reports media playing) ---------------- */
+const mediaEl = $('media'), mLbl = $('mLbl'), mediaV = mk(2, 0x0B), mediaB = mediaV.buffer;
+let mediaActive = false, mediaLabel = '';
+function setMedia(active, label) { mediaActive = active; mediaLabel = label; renderMedia(); }
+function renderMedia() {
+  mediaEl.classList.toggle('show', open && (mediaActive || S.mediaAlways));
+  mLbl.textContent = mediaActive ? mediaLabel : '';
+}
+[['mPlay', 0], ['mNext', 1], ['mPrev', 2], ['rPlay', 0], ['rNext', 1], ['rPrev', 2]].forEach(([id, a]) => {
+  const el = $(id);
+  // Space toggles play/pause in the focused player; arrows seek back/forward.
+  const code = a === 0 ? 49 : (a === 1 ? 124 : 123);
+  press(el, () => { el.classList.add('on'); buzz(); key(code, 0); },
+            () => el.classList.remove('on'));
+});
+mediaEl.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+holdButton($('btnL'), 0);
+holdButton($('btnR'), 1);
+holdButton($('lBtnL'), 0);   // landscape rails: hold with one thumb, move with the other = drag/select
+holdButton($('rBtnR'), 1);
+function releaseAll() {
+  stopInertia(); ptCancel();
+  if (st === DRAG) btnUp(0);
+  st = IDLE; glow.classList.remove('on');
+  for (let b = 0; b < 2; b++) if (held[b]) { held[b].classList.remove('on'); held[b] = null; btnUp(b); }
+}
+
+/* ---------------- keyboard ---------------- */
+const kb = $('kb'), krow = $('krow'), btnKb = $('btnKb'), rKb = $('rKb');
+const SENT = '\u200B\u200B';
+const ZW = /\u200B/g;
+let composing = false, lastVal = SENT, mods = 0, kbOpen = false;
+const modBtns = krow.querySelectorAll('[data-m]');
+
+// US layout: char -> keycode; shifted chars map to [base keycode] + shift
+const KC = { a:0,s:1,d:2,f:3,h:4,g:5,z:6,x:7,c:8,v:9,b:11,q:12,w:13,e:14,r:15,y:16,t:17,
+  '1':18,'2':19,'3':20,'4':21,'6':22,'5':23,'=':24,'9':25,'7':26,'-':27,'8':28,'0':29,
+  ']':30,o:31,u:32,'[':33,i:34,p:35,l:37,j:38,"'":39,k:40,';':41,'\\':42,',':43,'/':44,
+  n:45,m:46,'.':47,' ':49,'`':50 };
+const SHIFTED = { '!':'1','@':'2','#':'3','$':'4','%':'5','^':'6','&':'7','*':'8','(':'9',')':'0',
+  '_':'-','+':'=','{':'[','}':']','|':'\\',':':';','"':"'",'<':',','>':'.','?':'/','~':'`' };
+
+function setMods(m) {
+  mods = m;
+  for (let i = 0; i < modBtns.length; i++) {
+    const b = modBtns[i]; b.classList.toggle('on', (mods & +b.dataset.m) !== 0);
+  }
+}
+function clearMods() { if (mods) setMods(0); }
+function typed(s) {
+  s = s.replace(ZW, '');
+  if (!s) return;
+  if (mods && s.length === 1) {
+    let c = s, m = mods;
+    if (SHIFTED[c]) { c = SHIFTED[c]; m |= 2; }
+    else { const lo = c.toLowerCase(); if (lo !== c) { c = lo; m |= 2; } }
+    const code = KC[c];
+    if (code !== undefined) { key(code, m); clearMods(); return; }
+  }
+  sendText(s);
+  clearMods();
+}
+function special(code) { key(code, mods); clearMods(); }
+
+function resetKb() {
+  kb.value = SENT; lastVal = SENT;
+  try { kb.setSelectionRange(SENT.length, SENT.length); } catch (_) {}
+}
+function diffSend(a, b) {
+  let p = 0; const m = a.length < b.length ? a.length : b.length;
+  while (p < m && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+  for (let del = a.length - p; del > 0; del--) key(51, 0);
+  if (b.length > p) typed(b.slice(p));
+}
+
+kb.addEventListener('beforeinput', e => {
+  const t = e.inputType;
+  if (e.isComposing || composing || t === 'insertCompositionText' || !e.cancelable) return; // diffed in 'input'
+  switch (t) {
+    case 'insertText':
+      if (e.data == null) return;
+      e.preventDefault(); typed(e.data); return;
+    case 'deleteContentBackward':
+      e.preventDefault(); special(51); return;
+    case 'deleteWordBackward':
+      e.preventDefault(); key(51, 4); clearMods(); return;
+    case 'deleteSoftLineBackward': case 'deleteHardLineBackward':
+      e.preventDefault(); key(51, 1); clearMods(); return;
+    case 'deleteContentForward':
+      e.preventDefault(); special(117); return;
+    case 'insertLineBreak': case 'insertParagraph':
+      e.preventDefault(); special(36); return;
+  }
+});
+kb.addEventListener('input', () => {
+  const v = kb.value;
+  if (v !== lastVal) diffSend(lastVal, v);
+  lastVal = v;
+  if (!composing && v !== SENT) resetKb();
+});
+kb.addEventListener('compositionstart', () => { composing = true; });
+kb.addEventListener('compositionend', () => {
+  composing = false;
+  setTimeout(() => {
+    if (composing) return;
+    const v = kb.value;
+    if (v !== lastVal) diffSend(lastVal, v);
+    resetKb();
+  }, 0);
+});
+const HWKEYS = { Enter: 36, Escape: 53, Tab: 48, ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126 };
+kb.addEventListener('keydown', e => {
+  if (e.isComposing || e.keyCode === 229) return;
+  const code = HWKEYS[e.key];
+  if (code === undefined) return;
+  e.preventDefault();
+  const m = mods | (e.metaKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.ctrlKey ? 8 : 0);
+  key(code, m); clearMods();
+});
+
+const vv = window.visualViewport;
+const ROW_H = 46;
+// Chrome Android (interactive-widget=resizes-content) shrinks the layout viewport to exactly the
+// space above the keyboard, so the row pins to innerHeight. iOS ignores that and only shrinks the
+// visual viewport, so take whichever bottom edge is higher.
+const VK = navigator.virtualKeyboard;
+const zoomEl = $('zoom');
+function placeRow() {
+  if (!kbOpen) return;
+  const vb = vv ? vv.offsetTop + vv.height : window.innerHeight, top = Math.min(window.innerHeight, vb) - ROW_H;
+  krow.style.transform = 'translate3d(0,' + top + 'px,0)';
+  if (land) {                                       // zoom view fills what's left above the key row
+    const vt = vv ? vv.offsetTop : 0;
+    zoomEl.style.transform = 'translate3d(0,' + vt + 'px,0)';
+    zoomEl.style.height = Math.max(0, top - vt) + 'px';
+  }
+}
+let kbSeen = false; // keyboard dismissed with the back gesture leaves the input focused: close the row
+if (VK) VK.addEventListener('geometrychange', () => {
+  if (VK.boundingRect.height > 0) kbSeen = true;
+  else if (kbSeen && kbOpen) { kbSeen = false; kb.blur(); }
+});
+if (vv) { vv.addEventListener('resize', placeRow); vv.addEventListener('scroll', placeRow); }
+window.addEventListener('resize', placeRow);
+// Keyboard hidden (back gesture, keyboard's own hide key) while our input keeps focus: Chrome would
+// re-raise it on the next tap anywhere. The layout viewport shrinks while the keyboard is up
+// (resizes-content), so a full-height viewport means it's gone: drop focus.
+let fullH = window.innerHeight, kbFocusAt = 0;
+function kbVisible() { return window.innerHeight < fullH * 0.85 || (vv && vv.height < fullH * 0.85); }
+window.addEventListener('resize', () => {
+  if (!kbOpen) { fullH = window.innerHeight; return; }
+  if (window.innerHeight > fullH) fullH = window.innerHeight;
+  if (!kbVisible()) setTimeout(() => { if (kbOpen && !kbVisible()) kb.blur(); }, 120);
+});
+screen.orientation && screen.orientation.addEventListener('change', () => { setTimeout(() => { if (!kbOpen) fullH = window.innerHeight; }, 300); });
+// (layout switching on rotation lives in applyMode below)
+
+kb.addEventListener('focus', () => {
+  kbOpen = true; kbFocusAt = performance.now(); resetKb(); krow.classList.add('show'); document.body.classList.add('kbo'); btnKb.classList.add('on'); rKb.classList.add('on'); placeRow();
+  if (land) releaseAll();
+  zSync();
+});
+kb.addEventListener('blur', () => {
+  kbOpen = false; kbSeen = false; composing = false; krow.classList.remove('show'); document.body.classList.remove('kbo'); btnKb.classList.remove('on'); rKb.classList.remove('on'); clearMods();
+  window.scrollTo(0, 0);
+  // the keyboard is still animating away: keep the current layout until the viewport has settled
+  modeHold = now() + 700; setTimeout(applyMode, 720);
+  zSync();
+});
+function toggleKb() {
+  if (document.activeElement === kb) kb.blur();
+  else { resetKb(); kb.focus({ preventScroll: true }); }
+}
+// touchstart preventDefault keeps focus where it is; focus() happens in touchend (a user gesture on iOS)
+[btnKb, rKb].forEach(el => {
+  el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  el.addEventListener('touchend', e => { e.preventDefault(); toggleKb(); }, { passive: false });
+  el.addEventListener('mousedown', e => e.preventDefault());
+  el.addEventListener('click', toggleKb);
+});
+
+// key row: act on press, never steal focus from the hidden input
+krow.querySelectorAll('button').forEach(b => {
+  const act = () => {
+    if (b.id === 'kclose') { kb.blur(); return; }
+    if (b.dataset.m) { setMods(mods ^ +b.dataset.m); return; }
+    special(+b.dataset.k);
+  };
+  b.addEventListener('touchstart', e => { e.preventDefault(); act(); }, { passive: false });
+  b.addEventListener('mousedown', e => { e.preventDefault(); act(); });
+});
+krow.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+/* ---------------- settings sheet ---------------- */
+const sheet = $('sheet'), scrim = $('scrim'), meta = $('meta');
+const FMT = { sens: v => v.toFixed(2) + '×', accel: v => v.toFixed(2), scroll: v => v.toFixed(2) + '×' };
+['sens', 'accel', 'scroll'].forEach(k => {
+  const r = $('s_' + k), o = $('o_' + k);
+  r.value = S[k]; o.textContent = FMT[k](S[k]);
+  r.addEventListener('input', () => { S[k] = +r.value; o.textContent = FMT[k](S[k]); });
+  r.addEventListener('change', save);
+});
+['natural', 'tap', 'haptics', 'mediaAlways', 'fx', 'minimap', 'lefty'].forEach(k => {
+  const c = $('t_' + k);
+  c.checked = !!S[k];
+  c.addEventListener('change', () => {
+    S[k] = c.checked;
+    if (k === 'fx') { S.fxUser = true; if (!c.checked) fxOff(); }
+    save();
+    if (k === 'haptics' && c.checked) buzz(); if (k === 'mediaAlways') renderMedia(); if (k === 'minimap') mmApply(); if (k === 'lefty') R.classList.toggle('lefty', S.lefty);
+  });
+});
+function updateMeta() {
+  meta.textContent = (open ? 'connected · ' : 'offline · ') + wsUrl() +
+    ('wakeLock' in navigator ? '' : ' · wake lock needs HTTPS');
+}
+function openSheet() { updateMeta(); sheet.classList.add('show'); scrim.classList.add('show'); }
+function closeSheet() { sheet.classList.remove('show'); scrim.classList.remove('show'); }
+['btnSet', 'rSet'].forEach(id => $(id).addEventListener('click', () => { if (kbOpen) kb.blur(); openSheet(); }));
+$('done').addEventListener('click', closeSheet);
+$('done').addEventListener('touchend', e => { e.preventDefault(); closeSheet(); }, { passive: false });
+scrim.addEventListener('click', closeSheet);
+scrim.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+/* ---------------- minimap: live preview of one Mac display + cursor, swipe to switch, tap to teleport ----------------
+   Frames are decoded off the touch path (createImageBitmap, latest-wins); the cursor dot moves by transform in its own
+   rAF loop that stops when settled. Touches on the strip never reach the pad. */
+const mm = $('mm'), mmView = $('mmView'), mmIn = $('mmIn'), mmCv = $('mmCv'),
+      mmCur = $('mmCur'), mmArr = $('mmArr'), mmRip = $('mmRip'), mmHint = $('mmHint'),
+      mmName = $('mmName'), mmDots = $('mmDots'), mmPName = $('mmPName');
+// Landscape draws the same frames/cursor into the dimmed preview behind the pad instead: one stream, two targets.
+const pv = $('pv'), pvIn = $('pvIn'), pvCv = $('pvCv'), pvCur = $('pvCur'), pvArr = $('pvArr'), pvName = $('pvName'), pvN = $('pvN'), pvC = $('pvC');
+let vBox = mmView, vIn = mmIn, vCv = mmCv, vCur = mmCur, vArr = mmArr, mctx = mmCv.getContext('2d'), pvOX = 0, pvOY = 0;
+const subV = mk(5, 0x11), subB = subV.buffer, telV = mk(13, 0x0D), telB = telV.buffer;
+const mmDec = new TextDecoder();
+let D = [], selI = -1, curDisp = 0, mmSubId = 0, mmAutoPick = true, mmWasShown = false;
+let gx = 0, gy = 0, haveCur = false;
+let mmBmp = null, bmpId = 0, mmLive = false, everFrame = false, noFrames = false, frameTimer = 0;
+let decoding = false, pendBuf = null, pendId = 0;
+let vw = 0, vh = 0, mDpr = 1, rx = 0, ry = 0, rw = 0, rh = 0, lk = 1, lox = 0, loy = 0, lminX = 0, lminY = 0;
+let cx = 0, cy = 0, tx = 0, ty = 0, cVis = false, cOn = false, cSnap = true, aVis = false, aOn = false,
+    ax = 0, ay = 0, aAng = 0, mmRaf = 0, mmLastT = 0;
+
+const mmShown = () => land || (S.minimap && !S.mmCollapsed);   // stream + draw active (minimap or landscape preview)
+function mmSync() {
+  if (!open) { mmSubId = 0; return; }
+  const id = mmShown() && !document.hidden && selI >= 0 ? D[selI].id : 0;
+  if (id === mmSubId) return;
+  subV.setUint32(1, id, LE); ws.send(subB); mmSubId = id;
+  if (id) armFrameTimer(); else { clearTimeout(frameTimer); frameTimer = 0; }
+}
+function armFrameTimer() { clearTimeout(frameTimer); frameTimer = setTimeout(onNoFrames, 3000); }
+function onNoFrames() {
+  frameTimer = 0;
+  if (!mmShown()) return;
+  // Unchanged screens aren't re-sent: keep showing the last frame of this display.
+  if (mmBmp && selI >= 0 && bmpId === D[selI].id) return;
+  mmLive = false; noFrames = true; vCv.classList.remove('stale');
+  mmGeom(); mmMapCursor(); cSnap = true; mmDraw(); mmKick();
+}
+
+function mmApply() {
+  const shown = mmShown();
+  mm.classList.toggle('off', !S.minimap);
+  mm.classList.toggle('col', S.minimap && S.mmCollapsed);
+  if (shown && !mmWasShown) {
+    mmAutoPick = true; mmPick();
+    mmSize(); mmGeom(); mmMapCursor(); cSnap = true; mmDraw(); mmKick();
+    if (mmBmp) vCv.classList.add('stale');
+  }
+  if (!shown && mmRaf) { cancelAnimationFrame(mmRaf); mmRaf = 0; }
+  mmWasShown = shown;
+  mmLabel(); mmSync();
+}
+// When the minimap opens, show the display the cursor is on.
+function mmPick() {
+  if (!mmAutoPick || !D.length || !mmShown()) return;
+  mmAutoPick = false;
+  for (let i = 0; i < D.length; i++) if (D[i].id === curDisp) { selI = i; return; }
+}
+
+function mmDisplays(buf) {
+  let j; try { j = JSON.parse(mmDec.decode(new Uint8Array(buf, 1))); } catch (_) { return; }
+  const prev = selI >= 0 ? D[selI].id : 0;
+  D = (j.displays || []).filter(d => d.w > 0 && d.h > 0).sort((a, b) => a.x - b.x || a.y - b.y);
+  if (j.cursorDisplay) curDisp = j.cursorDisplay;
+  selI = -1;
+  for (let i = 0; i < D.length; i++) if (D[i].id === prev) selI = i;
+  if (selI < 0) for (let i = 0; i < D.length; i++) if (D[i].id === curDisp || (selI < 0 && D[i].main)) selI = i;
+  if (selI < 0 && D.length) selI = 0;
+  mmPick();
+  let h = '';
+  for (let i = 0; i < D.length; i++) h += '<i></i>';
+  mmDots.innerHTML = D.length > 1 ? h : '';
+  mmSize(); mmGeom(); mmMapCursor(); mmDraw(); mmLabel(); mmKick();
+  mmSync();
+}
+function mmLabel() {
+  const d = selI >= 0 ? D[selI] : null, nm = d ? d.name : (open ? 'Minimap' : 'Offline');
+  if (mmName.textContent !== nm) { mmName.textContent = nm; mmPName.textContent = nm; }
+  mmName.classList.toggle('cur', !!d && d.id === curDisp);
+  pvN.textContent = d ? d.name : (open ? 'No displays' : 'Offline');
+  pvC.textContent = D.length > 1 ? (selI + 1) + ' of ' + D.length : '';
+  pvName.classList.toggle('cur', !!d && d.id === curDisp);
+  const ds = mmDots.children;
+  for (let i = 0; i < ds.length; i++) {
+    ds[i].classList.toggle('sel', i === selI);
+    ds[i].classList.toggle('cur', D[i] && D[i].id === curDisp);
+  }
+}
+
+function mmSize() {
+  if (!mmShown()) return;
+  if (land) { const r = pv.getBoundingClientRect(); pvOX = r.left; pvOY = r.top; }  // for Point mode mapping
+  const w = vBox.clientWidth, h = vBox.clientHeight, d = Math.min(window.devicePixelRatio || 1, 3);
+  if (w === vw && h === vh && d === mDpr) return;
+  vw = w; vh = h; mDpr = d;
+  vCv.width = Math.round(w * d); vCv.height = Math.round(h * d);
+}
+function mmGeom() {
+  if (selI >= 0) {
+    const d = D[selI], k = Math.min(vw / d.w, vh / d.h);
+    rw = d.w * k; rh = d.h * k; rx = (vw - rw) / 2; ry = (vh - rh) / 2;
+  }
+  if (!D.length) return;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i];
+    if (d.x < x0) x0 = d.x; if (d.y < y0) y0 = d.y;
+    if (d.x + d.w > x1) x1 = d.x + d.w; if (d.y + d.h > y1) y1 = d.y + d.h;
+  }
+  const P = 12, B = 18;                               // side padding, bottom room for the hint
+  lk = Math.min((vw - 2 * P) / (x1 - x0), (vh - P - B) / (y1 - y0));
+  lminX = x0; lminY = y0;
+  lox = (vw - (x1 - x0) * lk) / 2; loy = P + (vh - P - B - (y1 - y0) * lk) / 2;
+}
+
+function rr(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function mmDraw() {
+  if (!mmShown() || !vw) return;
+  const c = mctx;
+  c.setTransform(mDpr, 0, 0, mDpr, 0, 0);
+  c.clearRect(0, 0, vw, vh);
+  if (!land) mmHint.classList.toggle('on', !mmLive && noFrames && !everFrame && D.length > 0);
+  if (mmLive && mmBmp) {
+    let d = null;
+    for (let i = 0; i < D.length; i++) if (D[i].id === bmpId) d = D[i];
+    if (!d) d = D[selI];
+    const k = Math.min(vw / d.w, vh / d.h), w = d.w * k, h = d.h * k;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(mmBmp, (vw - w) / 2, (vh - h) / 2, w, h);
+    return;
+  }
+  if (land) {                                          // no picture yet: outline of the selected display
+    if (selI < 0) return;
+    rr(c, rx + 1, ry + 1, rw - 2, rh - 2, 8);
+    c.fillStyle = 'rgba(255,255,255,.05)'; c.fill();
+    c.lineWidth = 1.5; c.strokeStyle = 'rgba(122,162,255,.7)'; c.stroke();
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = 'rgba(233,233,236,.9)';
+    c.font = '500 13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif';
+    c.fillText(D[selI].name, vw / 2, vh / 2 - 9, rw - 24);
+    if (noFrames && !everFrame) {
+      c.font = '11px -apple-system,BlinkMacSystemFont,system-ui,sans-serif'; c.fillStyle = 'rgba(139,139,148,.95)';
+      c.fillText('Grant Screen Recording on the Mac for live preview', vw / 2, vh / 2 + 12, rw - 24);
+    }
+    c.textAlign = 'start';
+    return;
+  }
+  // schematic layout of all displays
+  c.font = '500 9.5px -apple-system,BlinkMacSystemFont,system-ui,sans-serif';
+  c.textBaseline = 'top';
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i], x = lox + (d.x - lminX) * lk, y = loy + (d.y - lminY) * lk, w = d.w * lk, h = d.h * lk;
+    const sel = i === selI, cur = d.id === curDisp;
+    rr(c, x + 1.5, y + 1.5, w - 3, h - 3, 5);
+    c.fillStyle = cur ? 'rgba(122,162,255,.09)' : 'rgba(255,255,255,.035)'; c.fill();
+    c.lineWidth = 1; c.strokeStyle = sel ? 'rgba(122,162,255,.65)' : 'rgba(255,255,255,.14)'; c.stroke();
+    if (w > 34 && h > 18) {
+      c.save(); c.beginPath(); c.rect(x + 6, y + 4, w - 12, h - 8); c.clip();
+      c.fillStyle = sel ? 'rgba(233,233,236,.75)' : 'rgba(139,139,148,.75)';
+      c.fillText(d.name, x + 7, y + 6);
+      c.restore();
+    }
+  }
+}
+
+function mmFrame(id, buf) {
+  if (!mmShown() || selI < 0 || id !== D[selI].id) return;
+  if (decoding) { pendBuf = buf; pendId = id; return; }   // latest wins; older frames are dropped
+  decoding = true;
+  const blob = new Blob([new Uint8Array(buf, 5)], { type: 'image/jpeg' });
+  (window.createImageBitmap ? createImageBitmap(blob) : loadImg(blob))
+    .then(b => gotBmp(id, b), () => {})
+    .then(() => {
+      decoding = false;
+      if (pendBuf) { const b = pendBuf; pendBuf = null; mmFrame(pendId, b); }
+    });
+}
+function loadImg(blob) {
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => { URL.revokeObjectURL(u); res(im); };
+    im.onerror = () => { URL.revokeObjectURL(u); rej(); };
+    im.src = u;
+  });
+}
+function freeBmp(b) { if (b && b.close) b.close(); }
+function gotBmp(id, b) {
+  if (!mmShown() || selI < 0 || D[selI].id !== id) { freeBmp(b); return; }
+  freeBmp(mmBmp); mmBmp = b; bmpId = id;
+  everFrame = true; noFrames = false;
+  vCv.classList.remove('stale');
+  armFrameTimer();
+  if (!mmLive) { mmLive = true; mmGeom(); mmMapCursor(); cSnap = true; mmKick(); }
+  mmDraw();
+}
+
+/* cursor */
+function mmCursor(x, y, id) {
+  gx = x; gy = y; haveCur = true;
+  if (id && id !== curDisp) { curDisp = id; mmLabel(); if (!mmLive) mmDraw(); }
+  if (!mmShown()) return;
+  mmMapCursor(); mmKick();
+}
+function mmMapCursor() {
+  aVis = false; cVis = false;
+  if (!haveCur || selI < 0) return;
+  if (!mmLive && !land) { tx = lox + (gx - lminX) * lk; ty = loy + (gy - lminY) * lk; cVis = true; return; }
+  const d = D[selI];
+  if (curDisp === d.id) { tx = rx + (gx - d.x) / d.w * rw; ty = ry + (gy - d.y) / d.h * rh; cVis = true; return; }
+  // on another display: arrow on the edge, pointing toward it
+  const k = rw / d.w, dx = (gx - (d.x + d.w / 2)) * k, dy = (gy - (d.y + d.h / 2)) * k;
+  const adx = Math.abs(dx) || 1e-6, ady = Math.abs(dy) || 1e-6;
+  const t = Math.min((rw / 2 - 11) / adx, (rh / 2 - 11) / ady);
+  ax = rx + rw / 2 + dx * t; ay = ry + rh / 2 + dy * t; aAng = Math.atan2(dy, dx) * 57.29578; aVis = true;
+}
+function mmKick() { if (!mmRaf && mmShown()) { mmLastT = now(); mmRaf = requestAnimationFrame(mmTick); } }
+function mmTick(t) {
+  mmRaf = 0;
+  const dt = Math.min(t - mmLastT, 64); mmLastT = t;
+  if (cVis !== cOn) { cOn = cVis; vCur.classList.toggle('on', cOn); if (cOn) cSnap = true; }
+  if (aVis !== aOn) { aOn = aVis; vArr.classList.toggle('on', aOn); }
+  if (aOn) vArr.style.transform = 'translate3d(' + ax + 'px,' + ay + 'px,0) rotate(' + aAng + 'deg)';
+  if (!cOn) return;
+  if (cSnap) { cx = tx; cy = ty; cSnap = false; }
+  else { const k = dt > 0 ? 1 - Math.exp(-dt / 45) : 0; cx += (tx - cx) * k; cy += (ty - cy) * k; }
+  vCur.style.transform = 'translate3d(' + cx + 'px,' + cy + 'px,0)';
+  if (Math.abs(tx - cx) + Math.abs(ty - cy) > 0.25) mmRaf = requestAnimationFrame(mmTick);
+}
+
+/* switching + teleport */
+function mmSelect(i, dir) {
+  if (i === selI || i < 0 || i >= D.length) return;
+  selI = i;
+  if (mmLive) vCv.classList.add('stale');             // old frame stays, dimmed, until the new one arrives
+  mmGeom(); mmMapCursor(); cSnap = true; mmDraw(); mmLabel(); mmKick(); mmSync();
+  buzz();
+  vIn.animate([{ transform: 'translate3d(' + dir * 40 + 'px,0,0)', opacity: 0.35 },
+                { transform: 'translate3d(0,0,0)', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+function mmTeleport(px, py, center) {
+  if (selI < 0) return;
+  let d = null, fx = 0, fy = 0, mx = 0, my = 0;
+  if (mmLive) {
+    d = D[selI]; fx = (px - rx) / rw; fy = (py - ry) / rh;
+    if (!center && (fx < -0.03 || fx > 1.03 || fy < -0.03 || fy > 1.03)) return;
+  } else {
+    for (let i = 0; i < D.length; i++) {
+      const e = D[i], x = lox + (e.x - lminX) * lk, y = loy + (e.y - lminY) * lk;
+      if (px >= x - 4 && px <= x + e.w * lk + 4 && py >= y - 4 && py <= y + e.h * lk + 4) {
+        d = e; fx = (px - x) / (e.w * lk); fy = (py - y) / (e.h * lk);
+      }
+    }
+    if (!d) { if (!center) return; d = D[selI]; }
+  }
+  if (center) fx = fy = 0.5;
+  fx = fx < 0 ? 0 : fx > 0.999 ? 0.999 : fx; fy = fy < 0 ? 0 : fy > 0.999 ? 0.999 : fy;
+  if (open) {
+    flushNow();
+    telV.setUint32(1, d.id, LE); telV.setFloat32(5, fx, LE); telV.setFloat32(9, fy, LE); ws.send(telB);
+  }
+  buzz();
+  // optimistic: put the dot there now; the server's CURSOR stream confirms it
+  gx = d.x + fx * d.w; gy = d.y + fy * d.h; haveCur = true;
+  if (d.id !== curDisp) { curDisp = d.id; mmLabel(); if (!mmLive) mmDraw(); }
+  mmMapCursor(); mmKick();
+  if (mmLive) { mx = rx + fx * rw; my = ry + fy * rh; }
+  else { mx = lox + (d.x - lminX + fx * d.w) * lk; my = loy + (d.y - lminY + fy * d.h) * lk; }
+  const p = 'translate3d(' + mx + 'px,' + my + 'px,0) ';
+  mmRip.animate([{ transform: p + 'scale(.2)', opacity: 1 }, { transform: p + 'scale(1.15)', opacity: 0 }],
+                { duration: 460, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+
+/* strip gestures: horizontal swipe = switch display, tap = teleport, long-press = teleport to centre */
+let mId = -1, msx = 0, msy = 0, mst = 0, mdx = 0, mMoved = false, mSw = false, mLong = false, mLp = 0, mvl = 0, mvt = 0;
+function mmFind(tl) { for (let i = 0; i < tl.length; i++) if (tl[i].identifier === mId) return tl[i]; return null; }
+function onLongPress() { mLp = 0; if (mId < 0 || mMoved) return; mLong = true; mmTeleport(msx - mvl, msy - mvt, true); }
+mmView.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  if (mId >= 0) return;
+  const t = e.changedTouches[0], r = mmView.getBoundingClientRect();
+  mId = t.identifier; msx = t.clientX; msy = t.clientY; mst = e.timeStamp; mdx = 0;
+  mvl = r.left + mmView.clientLeft; mvt = r.top + mmView.clientTop; mMoved = mSw = mLong = false;
+  mLp = setTimeout(onLongPress, 520);
+}, { passive: false });
+mmView.addEventListener('touchmove', e => {
+  e.preventDefault(); e.stopPropagation();
+  const t = mmFind(e.changedTouches); if (!t || mLong) return;
+  const dx = t.clientX - msx, dy = t.clientY - msy;
+  if (!mMoved && dx * dx + dy * dy > 100) {
+    mMoved = true; clearTimeout(mLp); mLp = 0;
+    mSw = Math.abs(dx) > Math.abs(dy) && D.length > 1;
+  }
+  if (!mSw) return;
+  const edge = (dx > 0 && selI <= 0) || (dx < 0 && selI >= D.length - 1);
+  mdx = dx * (edge ? 0.18 : 0.55);
+  mmIn.style.transform = 'translate3d(' + mdx + 'px,0,0)';
+}, { passive: false });
+function mmEnd(e) {
+  e.preventDefault(); e.stopPropagation();
+  const t = mmFind(e.changedTouches); if (!t) return;
+  mId = -1; clearTimeout(mLp); mLp = 0;
+  if (mLong) return;
+  const dx = t.clientX - msx;
+  if (mSw) {
+    mmIn.style.transform = '';
+    const to = selI + (dx < 0 ? 1 : -1);
+    if (e.type !== 'touchcancel' && Math.abs(dx) > 45 && to >= 0 && to < D.length) mmSelect(to, dx < 0 ? 1 : -1);
+    else if (mdx) mmIn.animate([{ transform: 'translate3d(' + mdx + 'px,0,0)' }, { transform: 'translate3d(0,0,0)' }],
+                                { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    return;
+  }
+  if (e.type !== 'touchcancel' && !mMoved && e.timeStamp - mst < 400) mmTeleport(msx - mvl, msy - mvt, false);
+}
+mmView.addEventListener('touchend', mmEnd, { passive: false });
+mmView.addEventListener('touchcancel', mmEnd, { passive: false });
+// header + pill: keep touches off the pad, act on click
+['mmHead', 'mmPill'].forEach(id => $(id).addEventListener('touchmove', e => { e.preventDefault(); e.stopPropagation(); }, { passive: false }));
+$('mmTog').addEventListener('click', () => { S.mmCollapsed = true; save(); mmApply(); });
+$('mmPill').addEventListener('click', () => { S.mmCollapsed = false; save(); mmApply(); });
+mmDots.addEventListener('click', e => {
+  const i = Array.prototype.indexOf.call(mmDots.children, e.target);
+  if (i >= 0 && i !== selI) mmSelect(i, i > selI ? 1 : -1);
+});
+const onMmResize = () => { if (!mmShown()) return; mmSize(); mmGeom(); mmMapCursor(); cSnap = true; mmDraw(); mmKick(); };
+window.addEventListener('resize', onMmResize);
+mmApply();
+
+/* ---------------- page-level guards ---------------- */
+const stop = e => e.preventDefault();
+document.addEventListener('gesturestart', stop, { passive: false });
+document.addEventListener('gesturechange', stop, { passive: false });
+document.addEventListener('gestureend', stop, { passive: false });
+document.addEventListener('dblclick', stop, { passive: false });
+document.addEventListener('contextmenu', stop);
+$('bar').addEventListener('touchmove', stop, { passive: false });
+['railL', 'railR', 'seg', 'pvName', 'zoom'].forEach(id => $(id).addEventListener('touchmove', stop, { passive: false }));
+
+/* ---------------- landscape: layout switch ----------------
+   Landscape = wider than tall and short (a phone on its side). While the keyboard is up (and just after it
+   closes) the viewport height lies, so the layout stays put unless the device itself rotates. */
+let modeHold = 0, orientEvt = false;
+function calcLand() {
+  if (kbOpen || now() < modeHold) {
+    if (!orientEvt) return land;
+    const so = screen.orientation;
+    if (so && so.type) return so.type.indexOf('landscape') === 0 && Math.min(screen.width, screen.height) <= 500;
+  }
+  return window.innerWidth > window.innerHeight && window.innerHeight <= 500;
+}
+function applyMode() {
+  const l = calcLand(); orientEvt = false;
+  if (l === land) return;
+  land = l; R.classList.toggle('land', l);
+  releaseAll();
+  mmRetarget();
+  placeRow(); zSync();
+}
+// Point the shared preview pipeline (frames, cursor dot, edge arrow) at the minimap or the pad preview.
+function mmRetarget() {
+  vCur.classList.remove('on'); vArr.classList.remove('on'); cOn = aOn = false;
+  vCv.classList.remove('stale'); vCv.width = vCv.height = 0;          // free the old target's backing store
+  if (land) { vBox = pv; vIn = pvIn; vCv = pvCv; vCur = pvCur; vArr = pvArr; }
+  else { vBox = mmView; vIn = mmIn; vCv = mmCv; vCur = mmCur; vArr = mmArr; }
+  mctx = vCv.getContext('2d'); vw = vh = 0;
+  mmApply();
+  if (mmShown()) { mmSize(); mmGeom(); mmMapCursor(); cSnap = true; mmDraw(); mmKick(); }
+}
+window.addEventListener('resize', applyMode);
+function onOrient() {
+  orientEvt = true; applyMode();
+  setTimeout(() => { orientEvt = true; applyMode(); onMmResize(); }, 350);   // safe-area side may flip with no resize
+}
+if (screen.orientation) screen.orientation.addEventListener('change', onOrient);
+else window.addEventListener('orientationchange', onOrient);
+
+/* ---------------- landscape: Point mode (pad = absolute map of the selected display) ---------------- */
+let ptX = 0, ptY = 0, ptRaf = 0;
+function ptCancel() { if (ptRaf) { cancelAnimationFrame(ptRaf); ptRaf = 0; } }
+function ptSend() {
+  ptRaf = 0;
+  if (selI < 0 || !(rw > 0)) return;
+  const d = D[selI];
+  let fx = (ptX - pvOX - rx) / rw, fy = (ptY - pvOY - ry) / rh;   // through the letterbox; outside clamps to the edge
+  fx = fx < 0 ? 0 : fx > 0.999 ? 0.999 : fx; fy = fy < 0 ? 0 : fy > 0.999 ? 0.999 : fy;
+  if (open) {
+    flushNow();
+    telV.setUint32(1, d.id, LE); telV.setFloat32(5, fx, LE); telV.setFloat32(9, fy, LE); ws.send(telB);
+  }
+  gx = d.x + fx * d.w; gy = d.y + fy * d.h; haveCur = true;          // optimistic dot; CURSOR stream confirms
+  if (d.id !== curDisp) { curDisp = d.id; mmLabel(); }
+  mmMapCursor(); mmKick();
+}
+const seg = $('seg'), segBtns = seg.querySelectorAll('button');
+function renderSeg() {
+  R.classList.toggle('point', !!S.pointMode);
+  for (let i = 0; i < segBtns.length; i++) segBtns[i].classList.toggle('on', (segBtns[i].dataset.pm === '1') === !!S.pointMode);
+}
+seg.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const pm = b.dataset.pm === '1'; if (pm === !!S.pointMode) return;
+  S.pointMode = pm; save(); renderSeg(); buzz();
+});
+
+/* ---------------- landscape: rails ---------------- */
+function nextDisp() { if (D.length > 1) mmSelect((selI + 1) % D.length, 1); }
+$('rDisp').addEventListener('click', nextDisp);
+pvName.addEventListener('click', nextDisp);
+// scroll strip: vertical drag = scroll through the normal scroll path, with the same inertia on release
+const strip = $('lScroll'), stripIn = $('lScrollIn');
+let sId = -1, sLy = 0, sLt = 0, sOff = 0;
+function sFind(tl) { for (let i = 0; i < tl.length; i++) if (tl[i].identifier === sId) return tl[i]; return null; }
+strip.addEventListener('touchstart', e => {
+  e.preventDefault(); stopInertia();
+  if (sId >= 0) return;
+  const t = e.changedTouches[0];
+  sId = t.identifier; sLy = t.clientY; sLt = e.timeStamp; vx = vy = 0;
+  strip.classList.add('on');
+  if (!open && !rTimer) wake();
+}, { passive: false });
+strip.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const t = sFind(e.changedTouches); if (!t) return;
+  const y = t.clientY, dy = y - sLy, ts = e.timeStamp, dt = ts - sLt;
+  if (dy === 0) return;
+  sLy = y; sLt = ts;
+  const oy = dy * (S.natural ? S.scroll : -S.scroll);
+  sendScroll(0, oy);
+  if (dt > 0) vy += (oy / dt - vy) * (dt >= 12 ? 0.55 : 0.35);
+  lastScrollT = ts;
+  sOff = (sOff + dy) % 18;
+  stripIn.style.transform = 'translate3d(0,' + sOff + 'px,0)';
+}, { passive: false });
+function sEnd(e) {
+  e.preventDefault();
+  const t = sFind(e.changedTouches); if (!t) return;
+  sId = -1; strip.classList.remove('on'); flushNow();
+  if (e.type !== 'touchcancel' && e.timeStamp - lastScrollT < 60) { vx = 0; startInertia(); }
+}
+strip.addEventListener('touchend', sEnd, { passive: false });
+strip.addEventListener('touchcancel', sEnd, { passive: false });
+
+/* ---------------- landscape typing: zoom view (magnified live view around the Mac cursor) ----------------
+   0x12 ZOOM [u8 on] out; 0x13 ZOOMFRAME [f32 rx, ry, rw, rh, JPEG] in, only when the picture changed.
+   Decoded in a detached Image (latest wins) and swapped in once ready, so the last frame stays up. */
+const zImg = $('zImg'), zPh = $('zPh'), zLoad = new Image(), zoomV = mk(6, 0x12), zoomB = zoomV.buffer;
+let zAsp = 0, zWant = false, zSent = false, zBusy = false, zPend = null, zUrl = '', zEver = false, zTimer = 0;
+function zSync() {
+  zWant = kbOpen && land && !document.hidden;
+  if (!zWant) { clearTimeout(zTimer); zTimer = 0; zPh.classList.remove('on'); }
+  if (!open) { zSent = false; return; }
+  // Tell the server the zoom view's shape so the strip it captures fills it edge to edge.
+  const box = zImg.parentElement, a = box.clientHeight > 20 ? box.clientWidth / box.clientHeight : 0;
+  const aspChanged = zWant && a && Math.abs(a - zAsp) > zAsp * 0.05;
+  if (zWant === zSent && !aspChanged) return;
+  if (a) zAsp = a;
+  zoomV.setUint8(1, zWant ? 1 : 0); zoomV.setFloat32(2, zAsp || 4, true); ws.send(zoomB); zSent = zWant;
+  if (zWant && !zEver) {
+    clearTimeout(zTimer);
+    zTimer = setTimeout(() => { zTimer = 0; if (zWant && !zEver) zPh.classList.add('on'); }, 3000);
+  }
+}
+function zFrame(buf) {
+  if (!zWant) return;
+  if (zBusy) { zPend = buf; return; }
+  zBusy = true;
+  zLoad.src = URL.createObjectURL(new Blob([new Uint8Array(buf, 17)], { type: 'image/jpeg' }));
+}
+function zDone(ok) {
+  const u = zLoad.src;
+  if (ok) {
+    zImg.src = u;
+    if (zUrl) URL.revokeObjectURL(zUrl);
+    zUrl = u;
+    if (!zEver) { zEver = true; zImg.classList.add('on'); zPh.classList.remove('on'); }
+  } else URL.revokeObjectURL(u);
+  zBusy = false;
+  if (zPend) { const b = zPend; zPend = null; zFrame(b); }
+}
+zLoad.onload = () => zDone(true);
+window.addEventListener('resize', () => { if (zWant) setTimeout(zSync, 150); });
+zLoad.onerror = () => zDone(false);
+
+R.classList.toggle('lefty', !!S.lefty);
+renderSeg();
+if (land) mmRetarget();
+
+updateMeta();
+connect();
+requestWake();
+})();
+
+// Landscape: take the whole screen on the first touch (browser bars eat ~40% of the height).
+// Fullscreen needs a user gesture; re-arms if the user leaves fullscreen and touches again.
+document.addEventListener('touchend', () => {
+  if (!document.documentElement.classList.contains("land") || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+  if (matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}, { passive: true });
+document.addEventListener('fullscreenchange', () => window.dispatchEvent(new Event('resize')));
+</script>
+</body>
+</html>
