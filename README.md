@@ -280,6 +280,31 @@ The settings sheet also shows the connection state and the WebSocket URL. Settin
 
   The status pill in the corner shows the live round-trip.
 
+## Voice agent (opt-in, experimental)
+
+Hold the mic on the phone page, say what you want ("open Safari and search for weather in London"), and an agent does it on the Mac one step at a time while you watch the live minimap. It is **off by default**: nothing runs and the mic never appears until you switch it on.
+
+```sh
+./agent/fetch-opengcua.sh          # OpenGCUA (Tongyi-MAI, Apache-2.0), pinned
+touch ~/.glidepad/agent-enabled    # or GLIDEPAD_AGENT=1 in the server's environment
+export OPENROUTER_API_KEY=...      # or keep it in ~/.config/claude-openrouter/env.sh
+```
+
+- **How it works.** The server spawns `agent/glidepad_agent.py` on the first request (via `uv run`, standard library only) and stops it after 5 idle minutes. The sidecar runs OpenGCUA's `MaiUICodeAgent` with `qwen/qwen3.8-27b` on OpenRouter (the only model it will call). The model writes pyautogui code, but that code runs against a shim, not the Mac: each call becomes a JSON action the server performs with the same injector the touchpad uses. Screenshots come from the server (ScreenCaptureKit, at point size, so model coordinates are plain fractions of the display).
+- **Which screen.** The display the minimap is showing when you speak. Open `/?agentDisplay=<id>` to pin one.
+- **Interrupt.** Speak again and the current step is cancelled; what you said becomes the next instruction, with the earlier one as context.
+- **Take over.** Any touch on the pad (move, tap, scroll) takes the pointer and pauses the agent at once. Say "carry on" or tap the mic to resume. "Stop" cancels.
+- **Yes-gate.** A step that sounds irreversible (send, submit, pay, buy, delete, post, confirm...) waits for a spoken or tapped yes. Anything other than a clear yes, or 90 seconds of silence, is a no. The model is also told to put such actions in their own step starting `CONFIRM:`.
+- **Ghost marker.** A green dashed ring shows on the minimap where the agent is about to click.
+- **Spend.** Tracked in `~/.glidepad/agent-spend.json`; the sidecar refuses new model calls past `GLIDEPAD_AGENT_BUDGET_USD` (default 4).
+- **Limits.** The model's code runs through an allow-list (no `os`, `subprocess`, `open`, dunder access), which is a guard rail and not a sandbox. The yes-gate is keyword based. Voice uses the phone browser's own speech recognition, so it needs HTTPS (Tailscale serve) or `localhost`, and it will transcribe anyone in the room. The agent sees one display at a time and can lose its way on a cluttered desktop.
+
+<p align="center">
+  <img src="docs/shots/voice-agent-running.png" width="220" alt="Agent running">
+  <img src="docs/shots/voice-agent-paused.png" width="220" alt="Paused after a touch">
+  <img src="docs/shots/voice-agent-gate.png" width="220" alt="Yes-gate">
+</p>
+
 ## Wire protocol
 
 All messages are binary WebSocket frames. The first byte is the type, and numbers are little-endian (`f32` = float32, `u16`/`u32` = unsigned).
@@ -312,6 +337,8 @@ All messages are binary WebSocket frames. The first byte is the type, and number
 | `0x0F` | FRAME | `u32 display, JPEG` | Thumbnail of a subscribed display |
 | `0x10` | CURSOR | `f32 x, f32 y, u32 display` | Global cursor position, up to 30 Hz while subscribed |
 | `0x13` | ZOOMFRAME | `f32 x, f32 y, f32 w, f32 h, JPEG` | Zoom strip and the rectangle it covers |
+
+Agent mode adds JSON **text** frames in both directions (binary frames are unchanged). Phone to server: `{"a":"say","text","d"}`, `{"a":"answer","yes"}`, `pause`, `resume`, `stop`. Server to phone: `hello`, `state`, `heard`, `ghost`, `step`, `gate`, `done`, `error`. Text frames are ignored unless agent mode is on.
 
 The phone pings every 2 s and reconnects with backoff (60 ms → 5 s) if the socket closes or goes quiet for 6.5 s.
 
@@ -365,7 +392,10 @@ Set `PORT=…` in `local.env` and run `./install.sh` again. It rewrites the Laun
 ## Project layout
 
 ```
-server/main.swift   the whole Mac server (input, HTTP/WebSocket, capture, halo)
+server/main.swift   the Mac server (input, HTTP/WebSocket, capture, halo)
+server/agent.swift  opt-in voice-agent host (spawns the sidecar, performs its actions)
+agent/              the sidecar (Python, stdlib only) and its tests
+review.sh           build + sidecar tests + page script parse
 web/index.html      the whole phone app
 web/manifest.webmanifest, web/icon.svg
 build.sh            swiftc + codesign

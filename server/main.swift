@@ -520,6 +520,7 @@ final class Conn {
             log("WebSocket connected: \(c.endpoint)")
             sendFrame(0x2, mediaFrame)
             sendFrame(0x2, displaysFrame)
+            agentHost.hello(self)
             buf = rest
             if !buf.isEmpty { processWS() }
             return
@@ -632,13 +633,18 @@ final class Conn {
     }
 
     func handleMessage(_ opcode: UInt8, _ m: [UInt8]) {
-        guard opcode == 0x2, let type = m.first else { return } // binary protocol only
+        if opcode == 0x1 { // text frames carry voice-agent messages as JSON
+            if let j = (try? JSONSerialization.jsonObject(with: Data(m))) as? [String: Any] { agentHost.fromPhone(j) }
+            return
+        }
+        guard opcode == 0x2, let type = m.first else { return } // otherwise binary protocol
         @inline(__always) func u32(_ o: Int) -> UInt32 {
             UInt32(m[o]) | UInt32(m[o + 1]) << 8 | UInt32(m[o + 2]) << 16 | UInt32(m[o + 3]) << 24
         }
         @inline(__always) func f32(_ o: Int) -> Float {
             Float(bitPattern: UInt32(m[o]) | UInt32(m[o + 1]) << 8 | UInt32(m[o + 2]) << 16 | UInt32(m[o + 3]) << 24)
         }
+        if [0x01, 0x02, 0x04, 0x05, 0x0D].contains(type) { agentHost.userTouched() } // touching the pad takes over from the agent
         switch type {
         case 0x01 where m.count >= 9: injector.move(f32(1), f32(5))
         case 0x02 where m.count >= 2: injector.button(m[1], down: true)
