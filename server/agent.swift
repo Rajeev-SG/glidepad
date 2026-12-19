@@ -132,7 +132,7 @@ final class AgentHost {
         if let op = m["op"] as? String, let id = m["id"] as? Int { perform(op, id, m); return }
         guard let ev = m["ev"] as? String else { return }
         if ev == "state", let s = m["state"] as? String {
-            busy = ["looking", "thinking", "acting", "gate"].contains(s)
+            busy = ["looking", "thinking", "checking", "acting", "gate"].contains(s)
             if s == "paused" { paused = true } else if s == "idle" || s == "off" { paused = false }
             idleStop?.cancel()
             if s == "idle" {
@@ -153,6 +153,7 @@ final class AgentHost {
             guard let t = m["text"] as? String, !t.trimmingCharacters(in: .whitespaces).isEmpty, start() else { return }
             paused = false
             if let d = (m["d"] as? NSNumber)?.uint32Value, CGDisplayBounds(d).width > 0 { target = d } else { target = CGMainDisplayID() }
+            broadcast(["ev": "target", "d": target])
             toChild(["cmd": "say", "text": String(t.prefix(500))])
         case "answer": toChild(["cmd": "answer", "yes": (m["yes"] as? Bool) ?? false])
         case "pause": if busy { paused = true; toChild(["cmd": "pause"]) }

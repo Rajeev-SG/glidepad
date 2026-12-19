@@ -291,19 +291,24 @@ export OPENROUTER_API_KEY=...      # or keep it in ~/.config/claude-openrouter/e
 ```
 
 - **How it works.** The server spawns `agent/glidepad_agent.py` on the first request (via `uv run`, standard library only) and stops it after 5 idle minutes. The sidecar runs OpenGCUA's `MaiUICodeAgent` with `qwen/qwen3.8-27b` on OpenRouter (the only model it will call). The model writes pyautogui code, but that code runs against a shim, not the Mac: each call becomes a JSON action the server performs with the same injector the touchpad uses. Screenshots come from the server (ScreenCaptureKit, at point size, so model coordinates are plain fractions of the display).
-- **Which screen.** The display the minimap is showing when you speak. Open `/?agentDisplay=<id>` to pin one.
+- **Which screen.** The display the minimap is showing when you speak. Open `/?agentDisplay=<id>` to pin one; the minimap then follows the display the agent is working on.
+- **Layout.** Agent mode is three stacked zones that never overlap: status and a scrolling step log on top (with the yes/no card inside it), then one control row: keyboard button, the big hold-to-talk mic, Stop. The keyboard button swaps that row for a text composer (✕, field, Send) that sits above the soft keyboard. The media bar is hidden while agent mode is on. Checked at 360, 390 and 412 px, keyboard open and closed.
 - **Interrupt.** Speak again and the current step is cancelled; what you said becomes the next instruction, with the earlier one as context.
 - **Take over.** Any touch on the pad (move, tap, scroll) takes the pointer and pauses the agent at once. Say "carry on" or tap the mic to resume. "Stop" cancels.
-- **Yes-gate.** A step that sounds irreversible (send, submit, pay, buy, delete, post, confirm...) waits for a spoken or tapped yes. Anything other than a clear yes, or 90 seconds of silence, is a no. The model is also told to put such actions in their own step starting `CONFIRM:`.
+- **Yes-gate.** Fails closed, and does not trust what the model says about its own step. Obvious wording (send, submit, pay, buy, delete, post, `CONFIRM:`) is held outright. Any other step that clicks, drags, presses Return or a shortcut is first shown, with a fresh screenshot, to a separate model call that answers "could this send, submit, post, pay or delete something irreversible?"; an error or unclear answer counts as yes. A held step waits for a spoken or tapped yes. Anything other than a clear yes, or 90 seconds of silence, is a no.
+- **Done means checked.** When the model says it finished, the agent takes a fresh screenshot and asks whether the screen clearly shows the request done. If not, the card says "Not sure it worked" with the reason instead of "Done".
 - **Ghost marker.** A green dashed ring shows on the minimap where the agent is about to click.
 - **Spend.** Tracked in `~/.glidepad/agent-spend.json`; the sidecar refuses new model calls past `GLIDEPAD_AGENT_BUDGET_USD` (default 4).
-- **Limits.** The model's code runs through an allow-list (no `os`, `subprocess`, `open`, dunder access), which is a guard rail and not a sandbox. The yes-gate is keyword based. Voice uses the phone browser's own speech recognition, so it needs HTTPS (Tailscale serve) or `localhost`, and it will transcribe anyone in the room. The agent sees one display at a time and can lose its way on a cluttered desktop.
+- **Limits.** The model's code runs through an allow-list (no `os`, `subprocess`, `open`, dunder access), which is a guard rail and not a sandbox. The yes-gate is a second model's judgement plus keywords, so it can still be wrong; treat it as a safety net, not a guarantee. Voice uses the phone browser's own speech recognition, so it needs HTTPS (Tailscale serve) or `localhost`, and it will transcribe anyone in the room. The agent sees one display at a time and can lose its way on a cluttered desktop.
 
 <p align="center">
-  <img src="docs/shots/voice-agent-running.png" width="220" alt="Agent running">
-  <img src="docs/shots/voice-agent-paused.png" width="220" alt="Paused after a touch">
-  <img src="docs/shots/voice-agent-gate.png" width="220" alt="Yes-gate">
+  <img src="docs/shots/voice-agent-phone-running.png" width="180" alt="Running with step lines">
+  <img src="docs/shots/voice-agent-phone-gate.png" width="180" alt="Waiting for yes">
+  <img src="docs/shots/voice-agent-phone-unsure.png" width="180" alt="Not sure it worked">
+  <img src="docs/shots/voice-agent-phone-keyboard-open.png" width="180" alt="Type box above the keyboard">
 </p>
+
+All states on a Samsung in Chrome: [docs/shots/voice-agent-phone-states.jpg](docs/shots/voice-agent-phone-states.jpg). Layout options considered: [voice-agent-layout-options.png](docs/shots/voice-agent-layout-options.png). Before: [voice-agent-before-overlap.jpg](docs/shots/voice-agent-before-overlap.jpg).
 
 ## Wire protocol
 
@@ -338,7 +343,7 @@ All messages are binary WebSocket frames. The first byte is the type, and number
 | `0x10` | CURSOR | `f32 x, f32 y, u32 display` | Global cursor position, up to 30 Hz while subscribed |
 | `0x13` | ZOOMFRAME | `f32 x, f32 y, f32 w, f32 h, JPEG` | Zoom strip and the rectangle it covers |
 
-Agent mode adds JSON **text** frames in both directions (binary frames are unchanged). Phone to server: `{"a":"say","text","d"}`, `{"a":"answer","yes"}`, `pause`, `resume`, `stop`. Server to phone: `hello`, `state`, `heard`, `ghost`, `step`, `gate`, `done`, `error`. Text frames are ignored unless agent mode is on.
+Agent mode adds JSON **text** frames in both directions (binary frames are unchanged). Phone to server: `{"a":"say","text","d"}`, `{"a":"answer","yes"}`, `pause`, `resume`, `stop`. Server to phone: `hello`, `state`, `target`, `heard`, `ghost`, `step`, `gate`, `done` (with `verified`, `note`), `error`. Text frames are ignored unless agent mode is on.
 
 The phone pings every 2 s and reconnects with backoff (60 ms → 5 s) if the socket closes or goes quiet for 6.5 s.
 

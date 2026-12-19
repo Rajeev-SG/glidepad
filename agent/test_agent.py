@@ -13,10 +13,15 @@ class Fake:
 class Guard(unittest.TestCase):
     def test_gate(self):
         for t in ["Click the Submit button", "CONFIRM: press it", "Send the email", "Delete the file", "Pay now"]:
-            self.assertTrue(G.needs_gate(t, ""), t)
+            self.assertTrue(G.static_gate("", t, ""), t)
         for t in ["Open Safari", "Click the search box", "Type the query"]:
-            self.assertFalse(G.needs_gate(t, ""), t)
-        self.assertTrue(G.needs_gate("Press keys", "pyautogui.hotkey('command','delete')"))
+            self.assertFalse(G.static_gate("", t, ""), t)
+        self.assertTrue(G.static_gate("", "Press keys", "pyautogui.hotkey('command','delete')"))
+    def test_empty_intent_still_checked(self):
+        # the model left the intent blank: a click must still go to the classifier, typing/opening must not
+        self.assertTrue(G.can_commit("pyautogui.click(5,5)"))
+        self.assertTrue(G.can_commit("pyautogui.press('return')"))
+        self.assertFalse(G.can_commit("pyautogui.write('hi')\nopen_app('Safari')\npyautogui.scroll(3)"))
     def test_vet(self):
         self.assertEqual(G.vet("import time\npyautogui.click(1,2)"), "")
         for bad in ["import os", "import subprocess", "open('x')", "x.__class__", "eval('1')", "from os import path"]:

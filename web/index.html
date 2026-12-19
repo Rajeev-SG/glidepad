@@ -215,49 +215,67 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
 #zPh{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-size:12px;color:var(--mute);opacity:0;transition:opacity .3s;padding:0 20px}
 #zPh.on{opacity:.75}
 
-/* ---- voice agent (shown only when the Mac has agent mode switched on) ---- */
-#ag{display:none}
+/* ---- voice agent (shown only when the Mac has agent mode switched on) ----
+   Three stacked zones, each with its own space, so nothing can overlap:
+   panel (status + scrolling log + yes card) / dock (type, hold-to-talk, stop) / the normal button bar. */
+#ag{display:none;pointer-events:none}   /* touches fall through to the pad (touching it takes over) except on the controls below */
 .agon #ag{display:block}
-#agPanel{position:absolute;left:calc(var(--sal) + 14px);right:calc(var(--sar) + 14px);top:calc(var(--sat) + min(27vh,60vw) + 46px);pointer-events:none}
-#agPill{display:inline-block;font-size:11px;padding:3px 10px;border-radius:999px;background:#2a2a44;color:#9db4ff;margin-bottom:10px}
+#agLog,#agGate,#agDock .rb,#agMic,#agComposer{pointer-events:auto}
+.agon #hint,.agon #media{display:none}
+:root{--agDock:92px;--agBar:calc(var(--sab) + 62px)}
+#agPanel{position:absolute;left:calc(var(--sal) + 12px);right:calc(var(--sar) + 12px);
+  top:var(--agTop,calc(var(--sat) + min(27vh,60vw) + 46px));bottom:calc(var(--agBar) + var(--agDock) + 6px);
+  display:flex;flex-direction:column;min-height:0;gap:8px}
+#agPill{flex:none;align-self:flex-start;font-size:11px;padding:3px 10px;border-radius:999px;background:#2a2a44;color:#9db4ff}
 #agPill.run{background:#1e3a2a;color:#7ee0a0}
 #agPill.pause{background:#3a2e10;color:#ffcc66}
 #agPill.gate{background:#3a1a1a;color:#ff9a8a}
-#agSaid{font-size:15px;line-height:1.35;margin-bottom:10px;min-height:1.35em;color:var(--fg)}
-#agSaid:empty::before{content:"Hold the mic and say what to do";color:var(--mute)}
-#agSaid small{display:block;font-size:10.5px;letter-spacing:.06em;color:var(--mute);margin-bottom:3px}
-#agCard{background:#15151a;border:1px solid #26262d;border-radius:14px;padding:11px 13px;font-size:14.5px;display:none}
-#agCard.on{display:block}
-#agMeta{display:block;margin-top:4px;font:10.5px/1.3 ui-monospace,Menlo,monospace;color:var(--mute);opacity:.8}
-#agCard.err{border-color:#a04040;color:#ff9a8a}
-#agGate{display:none;margin-top:10px;background:#2a1a1a;border:1px solid #a04040;border-radius:14px;padding:11px 13px;pointer-events:auto}
+#agPill.live{background:#26305a;color:#b8c8ff}
+#agLog{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;
+  background:#0f0f13;border:1px solid #1c1c22;border-radius:12px;padding:2px 12px;user-select:text;-webkit-user-select:text}
+#agLog:empty::before{content:"Hold the mic and say what to do";display:block;padding:12px 0;color:var(--mute);font-size:13.5px}
+#agLog p{margin:0;padding:9px 0;border-bottom:1px solid #1b1b21;font-size:13.5px;line-height:1.35;color:#9a9aa3;overflow-wrap:anywhere}
+#agLog p:last-child{border-bottom:0;color:var(--fg)}
+#agLog small{display:block;margin-top:2px;font:10.5px/1.3 ui-monospace,Menlo,monospace;color:#6b6b74}
+#agLog p.you{color:#b8c8ff}
+#agLog p.you.interim{font-style:italic;opacity:.8}
+#agLog p.ok{color:#7ee0a0}
+#agLog p.warn{color:#ffcc66}
+#agLog p.bad{color:#ff9a8a}
+#agGate{flex:none;display:none;background:#2a1a1a;border:1px solid #a04040;border-radius:14px;padding:10px 12px}
 #agGate.on{display:block}
-#agGate b{font-size:11px;letter-spacing:.08em;color:#ff9a8a}
-#agGate div{font-size:14.5px;margin:5px 0 10px}
-#agGate .row{display:flex;gap:8px;margin:0}
-#agGate button{flex:1;height:42px;border:0;border-radius:10px;font-size:15px;background:#333;color:#fff;touch-action:none}
+#agGate b{font-size:10.5px;letter-spacing:.08em;color:#ff9a8a}
+#agGateTxt{font-size:14px;margin:4px 0 9px;max-height:3.9em;overflow:auto}
+#agGate .row{display:flex;gap:8px}
+#agGate button{flex:1;height:44px;border:0;border-radius:10px;font-size:15px;background:#333;color:#fff;touch-action:none}
 #agGate button.y{background:#b33}
-#agMic{position:absolute;left:50%;bottom:calc(var(--sab) + 86px);margin-left:-36px;width:72px;height:72px;border-radius:50%;
-  border:0;background:radial-gradient(#6a8cff,#3a4cd0);box-shadow:0 0 0 6px rgba(58,76,208,.22);color:#fff;touch-action:none;
+#agDock{position:absolute;left:calc(var(--sal) + 12px);right:calc(var(--sar) + 12px);bottom:var(--agBar);height:var(--agDock);
+  display:flex;align-items:center;justify-content:space-between;padding:0 22px}
+.rb{appearance:none;border:0;width:52px;height:52px;border-radius:50%;background:var(--btn);color:var(--mute);touch-action:none;
+  display:flex;align-items:center;justify-content:center;flex:none}
+.rb svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rb.dim{opacity:.3;pointer-events:none}
+#agMicWrap{display:flex;flex-direction:column;align-items:center;gap:6px}
+#agMic{width:70px;height:70px;border-radius:50%;border:0;background:radial-gradient(#6a8cff,#3a4cd0);box-shadow:0 0 0 6px rgba(58,76,208,.22);color:#fff;touch-action:none;
   display:flex;align-items:center;justify-content:center;transition:transform .1s,box-shadow .15s}
-#agMic svg{width:30px;height:30px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-#agMic.live{transform:scale(1.12);box-shadow:0 0 0 10px rgba(90,124,255,.35),0 0 30px #5a7cff}
+#agMic svg{width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#agMic.live{transform:scale(1.1);box-shadow:0 0 0 9px rgba(90,124,255,.35),0 0 26px #5a7cff}
 #agMic.resume{background:radial-gradient(#555,#2b2b30);box-shadow:none}
-#agLbl{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 68px);text-align:center;font-size:10.5px;letter-spacing:.04em;color:var(--mute);pointer-events:none}
-#agSide{position:absolute;bottom:calc(var(--sab) + 100px);right:calc(var(--sar) + 16px);display:flex;flex-direction:column;gap:8px}
-#agSide button{appearance:none;border:0;border-radius:999px;height:36px;min-width:60px;padding:0 14px;background:var(--btn);color:var(--mute);font-size:12px;touch-action:none}
-#agType{position:absolute;left:calc(var(--sal) + 14px);right:calc(var(--sar) + 14px);bottom:calc(var(--sab) + 168px);display:none;gap:8px}
-#agType.on{display:flex}
-#agTxt{flex:1;min-width:0;height:42px;border-radius:10px;border:1px solid var(--line);background:#15151a;color:var(--fg);padding:0 12px;font-size:16px;
-  user-select:text;-webkit-user-select:text;touch-action:manipulation}
-#agType button{height:42px;border:0;border-radius:10px;padding:0 16px;background:var(--accent);color:#0a0a0c;font-size:14px}
+#agLbl{font-size:10px;letter-spacing:.06em;color:var(--mute);white-space:nowrap}
+#agComposer{position:absolute;left:calc(var(--sal) + 10px);right:calc(var(--sar) + 10px);bottom:calc(var(--sab) + 8px);height:50px;display:none;gap:8px;align-items:center}
+.agcomp #agComposer{display:flex}
+.agcomp #agDock,.agcomp #bar{display:none}
+.agcomp #agPanel{bottom:calc(var(--sab) + 8px + 50px + 8px)}
+#agTxt{flex:1;min-width:0;height:50px;border-radius:25px;border:1px solid var(--line);background:#15151a;color:var(--fg);padding:0 18px;font-size:16px;
+  user-select:text;-webkit-user-select:text;touch-action:manipulation;outline:none}
+#agTxt:focus{border-color:var(--accent)}
+#agSend{appearance:none;border:0;height:50px;padding:0 20px;border-radius:25px;background:var(--accent);color:#0a0a0c;font-size:15px;font-weight:500;touch-action:manipulation}
+#agComposer .rb{width:44px;height:44px}
 #agGhost{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px dashed #7ee0a0;border-radius:50%;pointer-events:none;
   box-shadow:0 0 10px rgba(126,224,160,.7);opacity:0;transition:opacity .2s}
 #agGhost.on{opacity:1}
-.agon #media{bottom:calc(var(--sab) + 172px)}
-.agon #hint{display:none}
-.land #ag #agPanel,.land #ag #agSide,.land #ag #agType{display:none}
-.land #agMic,.land #agLbl{display:none}
+@media (max-height:640px){:root{--agDock:78px}#agMic{width:60px;height:60px}.rb{width:46px;height:46px}}
+.land #ag{display:none}
 </style>
 <script>
 /* pick the layout before first paint so a sideways launch never flashes the portrait UI */
@@ -346,15 +364,23 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
 <div id="ag">
   <div id="agPanel">
     <span id="agPill">Agent ready</span>
-    <div id="agSaid"></div>
-    <div id="agCard"><span id="agLine"></span><span id="agMeta"></span></div>
+    <div id="agLog" aria-live="polite"></div>
     <div id="agGate"><b>NEEDS YOUR OK</b><div id="agGateTxt"></div>
       <div class="row"><button class="y" id="agYes">Yes</button><button id="agNo">No</button></div></div>
   </div>
-  <div id="agType"><input id="agTxt" type="text" autocapitalize="sentences" enterkeyhint="send" placeholder="Type to the agent" aria-label="Type to the agent"><button id="agSend">Send</button></div>
-  <div id="agSide"><button id="agTypeBtn" aria-label="Type instead">Type</button><button id="agStop" aria-label="Stop the agent">Stop</button></div>
-  <div id="agLbl">HOLD TO TALK</div>
-  <button id="agMic" aria-label="Hold to talk to the agent"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <div id="agDock">
+    <button class="rb" id="agTypeBtn" aria-label="Type instead"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></button>
+    <div id="agMicWrap">
+      <button id="agMic" aria-label="Hold to talk to the agent"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <div id="agLbl">HOLD TO TALK</div>
+    </div>
+    <button class="rb dim" id="agStop" aria-label="Stop the agent"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button>
+  </div>
+  <div id="agComposer">
+    <button class="rb" id="agCloseType" aria-label="Close typing"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <input id="agTxt" type="text" autocapitalize="sentences" enterkeyhint="send" placeholder="Type to the agent" aria-label="Type to the agent">
+    <button id="agSend">Send</button>
+  </div>
 </div>
 
 <div id="scrim"></div>
@@ -1467,7 +1493,7 @@ $('bar').addEventListener('touchmove', stop, { passive: false });
    closes) the viewport height lies, so the layout stays put unless the device itself rotates. */
 let modeHold = 0, orientEvt = false;
 function calcLand() {
-  if (kbOpen || now() < modeHold) {
+  if (kbOpen || R.classList.contains('agcomp') || now() < modeHold) {   // soft keyboard up: the short viewport must not read as landscape
     if (!orientEvt) return land;
     const so = screen.orientation;
     if (so && so.type) return so.type.indexOf('landscape') === 0 && Math.min(screen.width, screen.height) <= 500;
@@ -1608,34 +1634,46 @@ window.addEventListener('resize', () => { if (zWant) setTimeout(zSync, 150); });
 zLoad.onerror = () => zDone(false);
 
 /* ---------------- voice agent ---------------- */
-const agRoot = R, ag = {
-  avail: false, state: 'idle', gate: false, rec: null, talking: false, ghostT: 0, ghost: null,
-  pill: $('agPill'), said: $('agSaid'), card: $('agCard'), line: $('agLine'), meta: $('agMeta'),
-  gateEl: $('agGate'), gateTxt: $('agGateTxt'), mic: $('agMic'), lbl: $('agLbl'), type: $('agType'), txt: $('agTxt'), ghostEl: $('agGhost'),
+const ag = {
+  avail: false, state: 'idle', rec: null, talking: false, ghostT: 0, micT: 0, interim: null,
+  pill: $('agPill'), log: $('agLog'), gateEl: $('agGate'), gateTxt: $('agGateTxt'), mic: $('agMic'), lbl: $('agLbl'),
+  txt: $('agTxt'), ghostEl: $('agGhost'), stop: $('agStop'),
 };
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 function agSend(o) { if (open && ws) ws.send(JSON.stringify(o)); }
-function agShow() { R.classList.toggle('agon', ag.avail && S.agent); }
-function agPill(text, cls) { ag.pill.textContent = text; ag.pill.className = cls || ''; ag.pill.id = 'agPill'; }
-function agCard(text, meta, err) {
-  ag.line.textContent = text; ag.meta.textContent = meta || '';
-  ag.card.classList.toggle('on', !!text); ag.card.classList.toggle('err', !!err);
+function agShow() { R.classList.toggle('agon', ag.avail && S.agent); agLayout(); }
+function agLayout() {                      // the panel starts where the minimap ends
+  const m = $('mm'); if (!m || m.classList.contains('off')) return;
+  R.style.setProperty('--agTop', Math.ceil(m.getBoundingClientRect().bottom + 8) + 'px');
+}
+if (window.ResizeObserver) new ResizeObserver(agLayout).observe($('mm'));
+window.addEventListener('resize', agLayout);
+function agPill(text, cls) { ag.pill.textContent = text; ag.pill.className = cls || ''; }
+function agRow(text, meta, cls) {
+  const p = document.createElement('p'); if (cls) p.className = cls;
+  p.appendChild(document.createTextNode(text));
+  if (meta) { const sm = document.createElement('small'); sm.textContent = meta; p.appendChild(sm); }
+  if (ag.interim) ag.log.insertBefore(p, ag.interim); else ag.log.appendChild(p);
+  while (ag.log.children.length > 60) ag.log.removeChild(ag.log.firstChild);
+  ag.log.scrollTop = ag.log.scrollHeight;
+  return p;
 }
 function agState(st, why) {
   ag.state = st;
-  const paused = st === 'paused';
+  const paused = st === 'paused', busy = !(st === 'idle' || st === 'off');
   ag.mic.classList.toggle('resume', paused);
-  ag.lbl.textContent = paused ? 'TAP TO RESUME · OR SAY “CARRY ON”' : (st === 'gate' ? 'SAY “YES” OR “NO”' : 'HOLD TO TALK');
+  ag.lbl.textContent = paused ? 'TAP TO RESUME' : (st === 'gate' ? 'SAY YES OR NO' : 'HOLD TO TALK');
+  ag.stop.classList.toggle('dim', !busy);
   ag.gateEl.classList.toggle('on', st === 'gate');
-  if (st === 'idle' || st === 'off') { agPill(st === 'off' ? 'Agent asleep' : 'Agent ready'); }
-  else if (st === 'paused') agPill(why === 'touch' ? '⏸ Paused · you have the pointer' : '⏸ Paused', 'pause');
+  if (!busy) agPill(st === 'off' ? 'Agent asleep' : 'Agent ready');
+  else if (paused) agPill(why === 'touch' ? '⏸ Paused · you have the pointer' : '⏸ Paused', 'pause');
   else if (st === 'gate') agPill('Waiting for your OK', 'gate');
-  else agPill('● Agent · ' + (st === 'looking' ? 'looking' : st === 'thinking' ? 'thinking' : 'acting'), 'run');
+  else agPill('● ' + (st === 'looking' ? 'Looking' : st === 'thinking' ? 'Thinking' : st === 'checking' ? 'Checking it is safe' : 'Acting'), 'run');
   if (st !== 'acting') ghostHide();
+  if (st === 'gate') ag.log.scrollTop = ag.log.scrollHeight;
 }
 function ghostHide() { ag.ghostEl.classList.remove('on'); clearTimeout(ag.ghostT); }
 function ghostShow(g) {
-  ag.ghost = g;
   if (selI < 0 || !D.length) return;
   const d = D[selI]; let p = null;
   if (!mmLive && !land) p = [lox + (g.x - lminX) * lk, loy + (g.y - lminY) * lk];
@@ -1646,50 +1684,62 @@ function ghostShow(g) {
   ag.ghostEl.classList.add('on');
   clearTimeout(ag.ghostT); ag.ghostT = setTimeout(ghostHide, 2500);
 }
+function showTarget(id) {                  // the minimap shows the display the agent is working on
+  if (!id) return;
+  const i = D.findIndex(d => d.id === id);
+  if (i >= 0 && i !== selI) mmSelect(i, i > selI ? 1 : -1);
+}
 function agentMsg(txt) {
   let m; try { m = JSON.parse(txt); } catch (_) { return; }
   switch (m.ev) {
     case 'hello': ag.avail = !!m.agent; $('tgAgent').style.display = ag.avail ? '' : 'none'; agShow(); if (m.paused) agState('paused'); break;
     case 'state': agState(m.state, m.why); break;
-    case 'heard': ag.said.innerHTML = '<small>YOU SAID</small>'; ag.said.appendChild(document.createTextNode('“' + m.text + '”')); agCard('', ''); break;
+    case 'target': showTarget(m.d); break;
+    case 'heard': agRow('“' + m.text + '”', '', 'you'); break;
     case 'ghost': ghostShow(m); break;
-    case 'step': agCard(m.line, 'step ' + m.n + ' · model ' + m.model_s + 's · action ' + m.act_s + 's · $' + (m.spend || 0).toFixed(4)); buzz(); break;
-    case 'gate': ag.gateTxt.textContent = 'About to: ' + m.text; ag.gate = true; try { navigator.vibrate && navigator.vibrate([60, 40, 60]); } catch (_) {} break;
-    case 'done': agCard(m.status === 'success' ? 'Done' + (m.answer ? ': ' + m.answer : '') : (m.status === 'declined' ? m.answer : 'Stopped: ' + (m.answer || m.status)),
-      m.steps + ' steps · $' + (m.spend || 0).toFixed(4), m.status !== 'success'); ag.gate = false; break;
-    case 'error': agCard(m.msg, '', true); break;
-    case 'ready': break;
+    case 'step': agRow(m.line, 'step ' + m.n + ' · model ' + m.model_s + 's · action ' + m.act_s + 's'); buzz(); break;
+    case 'gate': ag.gateTxt.textContent = m.text; try { navigator.vibrate && navigator.vibrate([60, 40, 60]); } catch (_) {} break;
+    case 'done': {
+      const meta = m.steps + ' step' + (m.steps === 1 ? '' : 's') + ' · $' + (m.spend || 0).toFixed(4);
+      if (m.status === 'success' && m.verified !== 'no' && m.verified !== 'unsure') agRow('✓ Done' + (m.answer ? ': ' + m.answer : ''), meta, 'ok');
+      else if (m.status === 'success') agRow('? Not sure it worked: ' + (m.note || 'the screen does not clearly show the result'), meta, 'warn');
+      else if (m.status === 'declined') agRow('✕ ' + m.answer, meta, 'bad');
+      else agRow('✕ Stopped: ' + (m.answer || m.status), meta, 'bad');
+      break; }
+    case 'error': agRow('⚠ ' + m.msg, '', 'bad'); break;
   }
 }
 const YES = /\b(yes|yeah|yep|yup|ok|okay|sure|go ahead|do it|confirm|approved?)\b/i, NO = /\b(no|nope|nah|stop|cancel|don'?t|negative)\b/i;
 const GO = /^\s*(carry on|continue|resume|go on|keep going|go ahead|proceed)\b/i, HALT = /^\s*(stop|cancel|abort|never ?mind|halt)\b/i;
 function utter(t) {
   t = (t || '').trim(); if (!t) return;
-  if (ag.state === 'gate') {
-    const y = YES.test(t), n = NO.test(t);
-    if (n || !y) { agSend({ a: 'answer', yes: false }); return; }   // anything but a clear yes is a no
-    agSend({ a: 'answer', yes: true }); return;
-  }
+  if (ag.state === 'gate') { agSend({ a: 'answer', yes: YES.test(t) && !NO.test(t) }); return; }   // only a clear yes is a yes
   if (ag.state === 'paused' && GO.test(t)) { agSend({ a: 'resume' }); return; }
   if (HALT.test(t)) { agSend({ a: 'stop' }); return; }
   agSend({ a: 'say', text: t, d: +new URLSearchParams(location.search).get('agentDisplay') || (selI >= 0 ? D[selI].id : 0) });   // ?agentDisplay=<id> pins the target
 }
 window.glidepadSay = utter;   // used by tests and the type box
+window.glidepadAgentEvent = agentMsg;   // lets tests replay server events
+function interimSet(text) {
+  if (!ag.interim) { ag.interim = document.createElement('p'); ag.interim.className = 'you interim'; ag.log.appendChild(ag.interim); }
+  ag.interim.textContent = '“' + text + '”'; ag.log.scrollTop = ag.log.scrollHeight;
+}
+function interimClear() { if (ag.interim) { ag.interim.remove(); ag.interim = null; } }
 function micDown(e) {
   e.preventDefault(); buzz();
   if (ag.state === 'paused') { agSend({ a: 'resume' }); return; }
-  if (!SR) { ag.type.classList.add('on'); agCard('Voice input is not available in this browser. Type instead.', '', true); return; }
+  if (!SR) { agRow('Voice input is not available in this browser. Use the keyboard button to type.', '', 'warn'); return; }
   if (ag.talking) return;
   const r = new SR(); r.lang = 'en-GB'; r.interimResults = true; r.continuous = false;
   let fin = '';
   r.onresult = ev => {
     let interim = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) { if (ev.results[i].isFinal) fin += ev.results[i][0].transcript; else interim += ev.results[i][0].transcript; }
-    ag.said.innerHTML = '<small>LISTENING</small>'; ag.said.appendChild(document.createTextNode('“' + (fin + interim) + '”'));
+    interimSet(fin + interim);
   };
-  r.onerror = ev => { agCard('Mic: ' + ev.error + (ev.error === 'not-allowed' ? ' (allow the microphone for this site)' : ''), '', true); };
-  r.onend = () => { clearTimeout(ag.micT); ag.talking = false; ag.mic.classList.remove('live'); ag.rec = null; if (fin.trim()) utter(fin); else if (!ag.said.textContent.includes('YOU SAID')) ag.said.textContent = ''; };
-  ag.rec = r; ag.talking = true; ag.mic.classList.add('live');
+  r.onerror = ev => { agRow('Mic: ' + ev.error + (ev.error === 'not-allowed' ? ' (allow the microphone for this site)' : ''), '', 'bad'); };
+  r.onend = () => { clearTimeout(ag.micT); ag.talking = false; ag.mic.classList.remove('live'); ag.rec = null; interimClear(); agState(ag.state); if (fin.trim()) utter(fin); };
+  ag.rec = r; ag.talking = true; ag.mic.classList.add('live'); agPill('● Listening…', 'live');
   try { ag.mic.setPointerCapture(e.pointerId); } catch (_) {}
   clearTimeout(ag.micT); ag.micT = setTimeout(() => { if (ag.rec) try { ag.rec.stop(); } catch (_) {} }, 12000);   // never listen on its own for long
   try { r.start(); } catch (_) { ag.talking = false; ag.mic.classList.remove('live'); }
@@ -1697,14 +1747,21 @@ function micDown(e) {
 function micUp(e) { e.preventDefault(); if (ag.rec) try { ag.rec.stop(); } catch (_) {} }
 ag.mic.addEventListener('pointerdown', micDown);
 ['pointerup', 'pointercancel'].forEach(t => ag.mic.addEventListener(t, micUp));
-$('agYes').addEventListener('pointerdown', e => { e.preventDefault(); agSend({ a: 'answer', yes: true }); });
-$('agNo').addEventListener('pointerdown', e => { e.preventDefault(); agSend({ a: 'answer', yes: false }); });
-$('agStop').addEventListener('pointerdown', e => { e.preventDefault(); agSend({ a: 'stop' }); });
-$('agTypeBtn').addEventListener('pointerdown', e => { e.preventDefault(); ag.type.classList.toggle('on'); if (ag.type.classList.contains('on')) ag.txt.focus(); });
-function typedSend() { const t = ag.txt.value; ag.txt.value = ''; ag.txt.blur(); ag.type.classList.remove('on'); utter(t); }
+const tap = (id, fn) => $(id).addEventListener('pointerdown', e => { e.preventDefault(); fn(); });
+tap('agYes', () => agSend({ a: 'answer', yes: true }));
+tap('agNo', () => agSend({ a: 'answer', yes: false }));
+tap('agStop', () => agSend({ a: 'stop' }));
+function compose(on) {
+  R.classList.toggle('agcomp', on);
+  if (on) { setTimeout(() => ag.txt.focus(), 0); } else ag.txt.blur();
+  setTimeout(agLayout, 50);
+}
+tap('agTypeBtn', () => compose(true));
+tap('agCloseType', () => compose(false));
+function typedSend() { const t = ag.txt.value; ag.txt.value = ''; compose(false); utter(t); }
 $('agSend').addEventListener('click', typedSend);
-ag.txt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); typedSend(); } });
-['pointerdown', 'touchstart'].forEach(t => $('ag').addEventListener(t, e => e.stopPropagation(), { passive: true }));
+ag.txt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); typedSend(); } else if (e.key === 'Escape') compose(false); });
+$('ag').addEventListener('touchmove', e => { if (!e.target.closest('#agLog')) e.preventDefault(); }, { passive: false });
 $('t_agent').checked = S.agent;
 $('t_agent').addEventListener('change', e => { S.agent = e.target.checked; save(); agShow(); });
 
