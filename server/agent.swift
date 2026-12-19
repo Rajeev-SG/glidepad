@@ -90,9 +90,11 @@ final class AgentHost {
         p.environment = e
         let inp = Pipe(), outp = Pipe()
         p.standardInput = inp; p.standardOutput = outp
-        let logPath = "/tmp/glidepad-agent.log"
-        FileManager.default.createFile(atPath: logPath, contents: nil)
-        p.standardError = FileHandle(forWritingAtPath: logPath)
+        let dir = NSHomeDirectory() + "/.glidepad"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let logPath = dir + "/agent.log"
+        let lfd = open(logPath, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        p.standardError = lfd >= 0 ? FileHandle(fileDescriptor: lfd, closeOnDealloc: true) : FileHandle.nullDevice
         outp.fileHandleForReading.readabilityHandler = { [self] h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }

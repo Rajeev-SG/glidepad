@@ -204,7 +204,7 @@ class Shim:
     def __getattr__(self, n):
         raise AttributeError(f"pyautogui.{n} is not available here")
 
-SAFE_MODULES = {"time", "re", "json", "math", "random", "datetime"}
+SAFE_MODULES = {"time"}  # only the interruptible stand-in; no real modules are exposed
 FORBIDDEN_NAMES = {"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr", "delattr", "input", "breakpoint"}
 
 def vet(code):
@@ -246,12 +246,11 @@ def run_script(code, cancel, summary):
     def imp(name, *a, **k):
         if name == "pyautogui": return sh
         if name == "time": return T
-        if name.split(".")[0] in SAFE_MODULES: return __import__(name, *a, **k)
         raise ImportError(name)
     import builtins
     b = {k: v for k, v in vars(builtins).items() if k not in FORBIDDEN_NAMES}
     b["__import__"] = imp
-    g = {"__builtins__": b, "pyautogui": sh, "time": T, "re": re, "json": json,
+    g = {"__builtins__": b, "pyautogui": sh, "time": T,
          "open_app": open_app, "open_url": open_url, "terminate": terminate}
     buf = io.StringIO()
     try:
@@ -413,7 +412,7 @@ class Agent:
                 out({"ev": "step", "n": steps, "line": "Retrying (the model's last reply wasn't usable)", "model_s": round(t2 - t1, 2), "act_s": 0, "shot_s": round(t1 - t0, 2)})
                 continue
             code = a["code"]
-            elog(f"step {steps} intent={intent!r}\n{code}")
+            elog(f"step {steps} intent={intent!r}")  # never log the code: it can contain typed text
             if needs_gate(intent, code):
                 self.gate_fut = self.loop.create_future()
                 what = re.sub(r"^confirm:\s*", "", intent, flags=re.I) or "an action that can't be undone"
