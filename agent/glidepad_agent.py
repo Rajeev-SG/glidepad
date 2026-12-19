@@ -268,11 +268,12 @@ RISKY = re.compile(r"\b(send|sends|submit|pay|payment|purchase|buy|checkout|chec
                    r"uninstall|format|reset|confirm|approve|agree|accept|book|reserve|subscribe)\b", re.I)
 
 import ast as _ast
+import unicodedata
 
 _SAFE_CALLS = {"scroll", "hscroll", "vscroll", "moveTo", "move", "sleep", "open_app", "wait"}
 
 def _literal_str_ok(node):
-    return isinstance(node, _ast.Constant) and isinstance(node.value, str) and not re.search(r"[\r\n]", node.value)
+    return isinstance(node, _ast.Constant) and isinstance(node.value, str) and all(unicodedata.category(ch)[0] != "C" and ch not in "\u2028\u2029" for ch in node.value)
 
 def _num(n):
     if isinstance(n, _ast.UnaryOp) and isinstance(n.op, (_ast.USub, _ast.UAdd)):
