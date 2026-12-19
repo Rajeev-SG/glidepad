@@ -440,6 +440,9 @@ final class Conn {
     var closed = false
     var closing = false // close frame queued; ignore further input
     var sub: UInt32 = 0 // display the minimap is watching (0 = none)
+    var h264 = false   // phone can decode WebCodecs H.264: minimap comes as video, not JPEG
+    var needKey = true // video: skip delta frames until the next keyframe
+    var videoPending = 0
     var zoom = false   // landscape typing view: magnified region around the cursor
     var zoomAspect: Float = 4
     let maxMessage = 1 << 20
@@ -562,7 +565,7 @@ final class Conn {
     }
 
     // MARK WebSocket
-    func sendFrame(_ opcode: UInt8, _ payload: [UInt8], thenClose: Bool = false) {
+    func sendFrame(_ opcode: UInt8, _ payload: [UInt8], thenClose: Bool = false, completion: NWConnection.SendCompletion = .idempotent) {
         var f: [UInt8] = [0x80 | opcode]
         let n = payload.count
         if n < 126 { f.append(UInt8(n)) }
@@ -570,7 +573,15 @@ final class Conn {
         else { f.append(127); for s in stride(from: 56, through: 0, by: -8) { f.append(UInt8((UInt64(n) >> UInt64(s)) & 0xFF)) } }
         f += payload
         if thenClose { closing = true; sendAndClose(Data(f)) }
-        else { c.send(content: Data(f), completion: .idempotent) }
+        else { c.send(content: Data(f), completion: completion) }
+    }
+
+    /// H.264 frame with backpressure: if the socket backs up, drop deltas and ask for a fresh keyframe. eventQueue only.
+    func sendVideo(_ f: [UInt8], key: Bool) {
+        if key { needKey = false } else if needKey { return }
+        if videoPending >= 4 { if !needKey { needKey = true; h264Streams.requestKey(sub) }; return }
+        videoPending += 1
+        sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.videoPending -= 1 } })
     }
 
     func processWS() {
@@ -657,8 +668,11 @@ final class Conn {
         case 0x09 where m.count >= 5: sendFrame(0x2, Array(m[0..<5]))
         case 0x0B where m.count >= 2: postMediaKey(m[1])
         case 0x11 where m.count >= 5:
-            sub = u32(1)
-            if sub != 0 { screens.forceNext(sub); lastCursorSent = .zero }
+            sub = u32(1); needKey = true
+            if sub != 0 { screens.forceNext(sub); lastCursorSent = .zero; if h264 { h264Streams.requestKey(sub) } }
+        case 0x14 where m.count >= 2:
+            h264 = m[1] == 1; needKey = true
+            if h264 && sub != 0 { h264Streams.requestKey(sub) }
         case 0x12 where m.count >= 2:
             zoom = m[1] == 1
             if m.count >= 6 { let a = f32(2); if a.isFinite { zoomAspect = min(max(a, 1), 12) } }
@@ -727,10 +741,14 @@ cursorTimer.resume()
 
 /// Low-fps JPEG thumbnails of only the displays someone is watching (ScreenCaptureKit, cursor not drawn:
 /// the phone draws the live cursor itself, and our glow window is excluded).
+let thumbMs = Int(env["THUMB_MS"] ?? "") ?? 33        // timer period
+let thumbEvery = Int(env["THUMB_EVERY"] ?? "") ?? 1    // capture every Nth tick
+let thumbW = Double(env["THUMB_W"] ?? "") ?? 1280
+let thumbQ = Double(env["THUMB_Q"] ?? "") ?? 0.6
 final class ScreenThumbs: @unchecked Sendable {
     private let q = DispatchQueue(label: "touchpad.thumbs", qos: .utility)
     private var content: SCShareableContent?, contentAt = Date.distantPast
-    private var inFlight = Set<UInt32>(), last: [UInt32: Data] = [:]
+    private var inFlight = Set<UInt32>(), last: [UInt32: Data] = [:], unchangedStreak: [UInt32: Int] = [:]
     private var warned = false
 
     func invalidate() { q.async { self.content = nil } }
@@ -748,14 +766,22 @@ final class ScreenThumbs: @unchecked Sendable {
 
     func start() {
         let t = DispatchSource.makeTimerSource(queue: q)
-        t.schedule(deadline: .now() + 0.5, repeating: .milliseconds(150), leeway: .milliseconds(30))
+        t.schedule(deadline: .now() + 0.5, repeating: .milliseconds(thumbMs), leeway: .milliseconds(max(thumbMs / 5, 2)))
         t.setEventHandler { [self] in
             tick += 1
             let (wanted, zoomWanted) = eventQueue.sync {
-                (Set(conns.values.compactMap { $0.sub == 0 ? nil : $0.sub }), conns.values.contains { $0.zoom && !$0.closing })
+                (Set(conns.values.compactMap { $0.sub == 0 || $0.h264 ? nil : $0.sub }), conns.values.contains { $0.zoom && !$0.closing })
             }
+            let vid = eventQueue.sync { Set(conns.values.compactMap { $0.sub != 0 && $0.h264 && !$0.closing ? $0.sub : nil }) }
+            if tick % 6 == 0 || !vid.isEmpty { h264Streams.update(wanted: vid) { try await self.shareable() } }
             if zoomWanted && !zoomInFlight { zoomInFlight = true; captureZoom() } // ~6 fps
-            if tick % 2 == 0 { for id in wanted where !inFlight.contains(id) { inFlight.insert(id); capture(id) } } // ~3 fps
+            if tick % thumbEvery == 0 {
+                for id in wanted where !inFlight.contains(id) {
+                    // Idle screen: poll at ~1/6 rate until something changes, then snap back to full rate.
+                    if unchangedStreak[id, default: 0] >= 8 && tick % 6 != 0 { continue }
+                    inFlight.insert(id); capture(id)
+                }
+            }
         }
         t.resume()
         objc_setAssociatedObject(self, "t", t, .OBJC_ASSOCIATION_RETAIN)
@@ -775,22 +801,25 @@ final class ScreenThumbs: @unchecked Sendable {
                 let mine = c.windows.filter { $0.owningApplication?.processID == getpid() }
                 let filter = SCContentFilter(display: d, excludingWindows: mine)
                 let cfg = SCStreamConfiguration()
-                let w = 1440.0, h = (w * Double(d.height) / Double(max(d.width, 1))).rounded()
+                let w = thumbW, h = (w * Double(d.height) / Double(max(d.width, 1))).rounded()
                 cfg.width = Int(w); cfg.height = Int(h)
                 cfg.showsCursor = false
                 cfg.captureResolution = .nominal
                 let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
                 let out = NSMutableData()
                 guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return }
-                CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+                CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: thumbQ] as CFDictionary)
                 guard CGImageDestinationFinalize(dst) else { return }
                 let jpeg = out as Data
-                let changed: Bool = q.sync { if self.last[id] == jpeg { return false }; self.last[id] = jpeg; return true }
+                let changed: Bool = q.sync {
+                    if self.last[id] == jpeg { self.unchangedStreak[id, default: 0] += 1; return false }
+                    self.last[id] = jpeg; self.unchangedStreak[id] = 0; return true
+                }
                 guard changed else { return }
                 var f = [UInt8](repeating: 0, count: 5); f[0] = 0x0F
                 withUnsafeBytes(of: id.littleEndian) { f.replaceSubrange(1..<5, with: $0) }
                 f += jpeg
-                eventQueue.async { for cn in conns.values where cn.sub == id && !cn.closing { cn.sendFrame(0x2, f) } }
+                eventQueue.async { for cn in conns.values where cn.sub == id && !cn.h264 && !cn.closing { cn.sendFrame(0x2, f) } }
             } catch {
                 q.async { if !self.warned { self.warned = true; log("Screen capture unavailable (grant Screen Recording): \(error.localizedDescription)") } }
             }

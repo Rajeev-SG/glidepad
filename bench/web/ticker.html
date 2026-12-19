@@ -1,0 +1,11 @@
+<!doctype html><meta charset=utf-8><title>glidepad bench ticker</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}#m{position:absolute;left:0;top:0;width:40px;height:40px;background:#f0f}
+.c{position:absolute;top:0;width:40px;height:40px;background:#000}#t{position:absolute;left:0;top:44px;color:#0f0;font:20px monospace}</style>
+<div id=m></div><div id=t></div>
+<script>
+// 16 cells = low 16 bits of Date.now() (ms), MSB first. White = 1. Cells start at x=40, stride 40.
+const cells=[];for(let i=0;i<16;i++){const d=document.createElement('div');d.className='c';d.style.left=(40+i*40)+'px';document.body.appendChild(d);cells.push(d)}
+const t=document.getElementById('t');
+function tick(){const v=Date.now()&0xffff;for(let i=0;i<16;i++)cells[i].style.background=(v>>(15-i))&1?'#fff':'#000';t.textContent=v;requestAnimationFrame(tick)}
+tick();
+</script>

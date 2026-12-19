@@ -11,8 +11,8 @@ cd "${0:A:h}"
 mkdir -p bin
 swiftc -O -whole-module-optimization \
   -framework Network -framework CoreGraphics -framework ApplicationServices -framework CryptoKit -framework AppKit \
-  -framework IOKit -framework QuartzCore -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers \
-  -o "$BIN" server/main.swift server/agent.swift
+  -framework IOKit -framework QuartzCore -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers -framework VideoToolbox -framework CoreMedia \
+  -o "$BIN" server/main.swift server/agent.swift server/h264.swift
 if [[ -n "${SIGN_ID:-}" ]] && security find-identity -p codesigning | grep -q "$SIGN_ID"; then
   codesign -s "$SIGN_ID" -f --identifier "$BUNDLE_ID" "$BIN"
 else

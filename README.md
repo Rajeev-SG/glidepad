@@ -268,7 +268,7 @@ The settings sheet also shows the connection state and the WebSocket URL. Settin
 
 - **Single Swift binary, zero dependencies.** `server/main.swift` uses only Apple frameworks: `Network.framework` (`NWListener` with `TCP_NODELAY`) serves the static files and a hand-written RFC 6455 WebSocket. All input runs on one serial, user-interactive queue and is injected with `CGEvent` at the HID tap. It's built with plain `swiftc -O`.
 - **Single-file web app.** `web/index.html` holds the whole client, with no framework or build step. Messages use preallocated binary buffers. When the socket backs up, motion is coalesced, and a click or key press flushes pending motion first so events stay in order.
-- **Live screens, cheaply.** ScreenCaptureKit captures only the display a phone is watching, 1440 px wide at about 3 fps, and sends a JPEG only when the picture changes. The Mac cursor isn't baked in: the server streams cursor position at up to 30 Hz, and the phone draws its own dot so it never lags the image. The typing zoom view captures a strip about 150 pt tall around the cursor at about 6 fps, shaped to fit the phone.
+- **Live screens, cheaply.** ScreenCaptureKit captures only the display a phone is watching. Phones with WebCodecs get hardware H.264 (VideoToolbox, 1440 px wide, up to 60 fps, only when the picture changes); everything else gets 1280 px JPEGs at about 30 fps, polling slower while the screen is still. Add `?jpeg=1` to the page URL to force JPEG. The Mac cursor isn't baked in: the server streams cursor position at up to 30 Hz, and the phone draws its own dot so it never lags the image. The typing zoom view captures a strip about 150 pt tall around the cursor at up to ~15 fps (JPEG), shaped to fit the phone.
 - **Feedback on both ends.** The phone draws the glow trail on a canvas whose animation loop stops when idle. The Mac shows a soft halo behind the cursor while the phone drives it: cyan when moving, amber while a button is held, teal when scrolling, with ripples on clicks. The halo fades 0.9 s after you stop.
 - **Measured latency.** WebSocket round-trip (phone ping → server echo):
 
@@ -322,6 +322,7 @@ All messages are binary WebSocket frames. The first byte is the type, and number
 | `0x0B` | MEDIA | `u8 action` | 0 play/pause, 1 next, 2 previous as HID media keys (server only, unused by the web app) |
 | `0x0D` | TELEPORT | `u32 display, f32 fx, f32 fy` | Warp to a fraction (0–1) of a display |
 | `0x11` | SUBSCRIBE | `u32 display` | Stream thumbnails and cursor for this display (0 = stop) |
+| `0x14` | VIDEO | `u8 on` | 1 = this phone can decode H.264 (WebCodecs): the minimap arrives as `0x14` video instead of `0x0F` JPEGs. 0 = back to JPEG |
 | `0x12` | ZOOM | `u8 on, f32 aspect` | Typing zoom view on/off and its width/height ratio |
 
 **Mac → Phone**
@@ -333,6 +334,7 @@ All messages are binary WebSocket frames. The first byte is the type, and number
 | `0x0E` | DISPLAYS | UTF-8 JSON | `{"displays":[{id,name,x,y,w,h,main}],"cursorDisplay":id}` in global points |
 | `0x0F` | FRAME | `u32 display, JPEG` | Thumbnail of a subscribed display |
 | `0x10` | CURSOR | `f32 x, f32 y, u32 display` | Global cursor position, up to 30 Hz while subscribed |
+| `0x14` | VIDEO | `u32 display, u8 key, Annex B H.264` | Baseline, no B-frames, SPS/PPS before each keyframe (SPS carries `max_num_reorder_frames = 0` so decoders don't buffer). Keyframe on subscribe, every 2 s and after the socket backs up |
 | `0x13` | ZOOMFRAME | `f32 x, f32 y, f32 w, f32 h, JPEG` | Zoom strip and the rectangle it covers |
 
 Agent mode adds JSON **text** frames in both directions (binary frames are unchanged). Phone to server: `{"a":"say","text","d"}`, `{"a":"answer","yes"}`, `pause`, `resume`, `stop`. Server to phone: `hello`, `state`, `target`, `heard`, `ghost`, `step`, `gate`, `done` (with `verified`, `note`), `error`. Text frames are ignored unless agent mode is on.
@@ -403,3 +405,14 @@ docs/               GitHub Pages site and screenshots
 ## License
 
 [MIT](LICENSE) © 2026 Rajeev Gill
+
+
+## Live-screen benchmark
+
+`bench/bench.mjs` measures the live screen end to end: frames delivered, bytes, decode time, glass-to-glass latency (a ms counter in a Mac window, read back out of every decoded frame) and server CPU. Results and the attempt log are in [docs/live-screen-benchmark.md](docs/live-screen-benchmark.md). `bench/page-check.mjs` loads the real page and reports which path it used.
+
+```sh
+./build.sh
+node bench/bench.mjs --secs 15 --codec h264            # headless Chrome on the Mac as the client
+node bench/bench.mjs --android <adb-serial> --codec h264  # Chrome on a real Android device over adb
+```

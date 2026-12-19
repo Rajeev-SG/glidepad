@@ -574,6 +574,7 @@ function connect() {
     const v = new DataView(d);
     const ty = v.getUint8(0);
     if (ty === 0x10) { if (d.byteLength >= 13) mmCursor(v.getFloat32(1, LE), v.getFloat32(5, LE), v.getUint32(9, LE)); return; }
+    if (ty === 0x14) { if (d.byteLength > 6) vidFrame(d); return; }
     if (ty === 0x0F) { if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
     if (ty === 0x13) { if (d.byteLength > 17) zFrame(d); return; }
     if (ty === 0x0E) { mmDisplays(d); return; }
@@ -587,7 +588,7 @@ function connect() {
   s.onerror = () => { if (ws === s) drop(); };
 }
 function drop() {
-  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false;
+  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false; vidSent = false; vidReset();
   pmx = pmy = psx = psy = 0;
   if (s) { s.onopen = s.onclose = s.onerror = s.onmessage = null; try { s.close(); } catch (_) {} }
   setDot(''); rttEl.textContent = '—'; updateMeta();
@@ -1235,10 +1236,40 @@ let cx = 0, cy = 0, tx = 0, ty = 0, cVis = false, cOn = false, cSnap = true, aVi
     ax = 0, ay = 0, aAng = 0, mmRaf = 0, mmLastT = 0;
 
 const mmShown = () => land || (S.minimap && !S.mmCollapsed);   // stream + draw active (minimap or landscape preview)
+/* H.264 live screen (0x14). Phones with WebCodecs get the minimap as hardware-encoded video (~60 fps); the rest keep the JPEG
+   thumbnails. Frame: 0x14, u32 display, u8 key, Annex B. Decoded frames go through the same gotBmp() path as JPEG bitmaps. */
+let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0;
+(function vidProbe() {
+  if (!window.VideoDecoder || !window.EncodedVideoChunk || /[?&]jpeg=1/.test(location.search)) return;
+  VideoDecoder.isConfigSupported({ codec: 'avc1.42001f', optimizeForLatency: true }).then(r => { if (r && r.supported) { vidOk = true; if (open) mmSync(); } }).catch(() => {});
+})();
+function vidReset() { if (vidDec && vidDec.state !== 'closed') try { vidDec.close(); } catch (_) {} vidDec = null; vidSps = ''; }
+function vidFail() {                    // decoder broke: tell the Mac to send JPEG instead
+  vidReset(); vidOk = false;
+  if (open && ws) { ws.send(new Uint8Array([0x14, 0])); mmSubId = 0; vidSent = false; mmSync(); }
+}
+function vidFrame(buf) {
+  if (!mmShown() || selI < 0) return;
+  const id = new DataView(buf).getUint32(1, LE);
+  if (id !== D[selI].id) return;
+  const key = new DataView(buf).getUint8(5) === 1, u = new Uint8Array(buf, 6);
+  if (key) {
+    const sps = Array.from(u.subarray(5, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
+    if (!vidDec || sps !== vidSps) {
+      vidReset(); vidSps = sps;
+      vidDec = new VideoDecoder({ output: f => { gotBmp(id, f); }, error: () => vidFail() });
+      vidDec.configure({ codec: 'avc1.' + sps, optimizeForLatency: true });
+    }
+  }
+  if (!vidDec || vidDec.state !== 'configured') return;
+  if (vidDec.decodeQueueSize > 6) return;     // behind: skip until the next keyframe resyncs us
+  try { vidDec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ++vidSeq, data: u })); } catch (_) { vidFail(); }
+}
 function mmSync() {
   if (!open) { mmSubId = 0; return; }
   const id = mmShown() && !document.hidden && selI >= 0 ? D[selI].id : 0;
   if (id === mmSubId) return;
+  if (vidOk && !vidSent) { ws.send(new Uint8Array([0x14, 1])); vidSent = true; }
   subV.setUint32(1, id, LE); ws.send(subB); mmSubId = id;
   if (id) armFrameTimer(); else { clearTimeout(frameTimer); frameTimer = 0; }
 }
