@@ -267,11 +267,35 @@ RISKY = re.compile(r"\b(send|sends|submit|pay|payment|purchase|buy|checkout|chec
                    r"empty (?:the )?trash|move to trash|post|publish|tweet|transfer|wire|donate|unsubscribe|sign out|log out|"
                    r"uninstall|format|reset|confirm|approve|agree|accept|book|reserve|subscribe)\b", re.I)
 
-COMMITS = re.compile(r"\.(?:click|doubleClick|tripleClick|rightClick|middleClick|dragTo|drag)\(|press\(\s*\[?\s*['\"](?:return|enter)['\"]|hotkey\(", re.I)
+import ast as _ast
+
+_SAFE_CALLS = {"scroll", "hscroll", "vscroll", "moveTo", "move", "sleep", "open_app", "wait"}
+
+def _literal_str_ok(node):
+    return isinstance(node, _ast.Constant) and isinstance(node.value, str) and not re.search(r"[\r\n]", node.value)
 
 def can_commit(code):
-    """Does this script do anything that could confirm something (a click, Return, a shortcut)? Typing, scrolling and opening apps cannot."""
-    return bool(COMMITS.search(code))
+    """Fail closed: only a script made entirely of known harmless calls (typing text with no newline, scrolling,
+    moving, waiting, opening an app) skips the check. Anything else, including unparsable code, aliasing,
+    mouseDown/keyDown, press, hotkey or a click, counts as able to commit."""
+    try:
+        tree = _ast.parse(code)
+    except SyntaxError:
+        return True
+    for st in tree.body:
+        if not (isinstance(st, _ast.Expr) and isinstance(st.value, _ast.Call)):
+            return True
+        c = st.value; f = c.func
+        name = f.attr if isinstance(f, _ast.Attribute) else f.id if isinstance(f, _ast.Name) else None
+        if name in ("write", "typewrite"):
+            if len(c.args) < 1 or not _literal_str_ok(c.args[0]) or c.keywords and any(k.arg is None for k in c.keywords):
+                return True
+        elif name not in _SAFE_CALLS:
+            return True
+        for a in list(c.args) + [k.value for k in c.keywords]:
+            if name not in ("write", "typewrite") and not isinstance(a, (_ast.Constant, _ast.UnaryOp)):
+                return True
+    return False
 
 def static_gate(task, intent, code):
     """Cheap triggers that need no model. The model's own intent text is only ever an extra reason to ask, never a reason not to."""
