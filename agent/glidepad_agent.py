@@ -236,6 +236,8 @@ def vet(code):
     except SyntaxError as e:
         return f"syntax error: {e.msg}"
     for n in ast.walk(tree):
+        if isinstance(n, (ast.Pow, ast.LShift)):
+            return f"not allowed in this environment: {type(n).__name__}"
         if not isinstance(n, SAFE_NODES):
             return f"not allowed in this environment: {type(n).__name__}"
         names = []
@@ -279,6 +281,12 @@ def run_script(code, cancel, summary):
         raise ImportError(name)
     import builtins
     b = {k: getattr(builtins, k) for k in SAFE_BUILTINS}
+    def small_range(*a):
+        r = range(*a)
+        if len(r) > 10_000:
+            raise ValueError("range too large for a GUI step")
+        return r
+    b["range"] = small_range
     b["__import__"] = imp
     g = {"__builtins__": b, "pyautogui": sh, "time": T,
          "open_app": open_app, "open_url": open_url, "terminate": terminate}
@@ -296,11 +304,22 @@ def run_script(code, cancel, summary):
                         raise StepStop()
                     return local
                 return local
+            # Backstop for work that never yields a line event (one huge built-in call): if the step outlives
+            # Stop by 3 s or its deadline by 5 s, end the whole sidecar; the server sees it exit and starts afresh.
+            done = threading.Event()
+            def watchdog():
+                while not done.wait(0.25):
+                    if (cancel.is_set() and not done.wait(3)) or time.monotonic() > deadline + 5:
+                        if not done.is_set():
+                            elog("step could not be stopped; exiting sidecar")
+                            os._exit(3)
+            threading.Thread(target=watchdog, daemon=True).start()
             sys.settrace(tracer)
             try:
                 exec(compile(code, "<step>", "exec"), g)
             finally:
                 sys.settrace(None)
+                done.set()
     except (Cancelled, Terminate):
         raise
     except StepStop:

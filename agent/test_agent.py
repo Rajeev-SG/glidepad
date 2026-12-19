@@ -46,6 +46,29 @@ class Guard(unittest.TestCase):
             self.assertTrue(out.startswith("ERROR") or "not defined" in out or "Error" in out, (code, out))
         self.assertFalse(os.path.exists(marker))
         self.assertIn("3", G.run_script("print(len([1,2,3]))", threading.Event(), []))
+    def test_caps_and_watchdog(self):
+        for bad in ["x = 10 ** 9", "x = 1 << 40"]:
+            self.assertNotEqual(G.vet(bad), "", bad)
+        G.BRIDGE = Fake()
+        self.assertIn("too large", G.run_script("for i in range(10**1):\n    pass\nrange(100000)", threading.Event(), []) + G.run_script("x = range(100000)", threading.Event(), []))
+        # one long built-in call never yields a line event: Stop must still end it, by ending the sidecar
+        import subprocess
+        prog = ("import os,sys,tempfile,threading; os.environ['GLIDEPAD_HOME']=tempfile.mkdtemp(); sys.path.insert(0,%r);"
+                # stand-in for any call that blocks inside C: input() on a pipe that never closes
+                "import glidepad_agent as G, builtins; G.vet=lambda c: ''; G.SAFE_BUILTINS.add('input');"
+                "e=threading.Event(); threading.Timer(0.2,e.set).start();"
+                "G.run_script('x = input()', e, []); print('survived')") % os.path.dirname(__file__)
+        t0 = time.monotonic()
+        rfd, wfd = os.pipe()   # keep the write end open so input() blocks for good
+        try:
+            p = subprocess.Popen([sys.executable, "-c", prog], stdin=rfd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            out, err = p.communicate(timeout=30)
+        finally:
+            os.close(rfd); os.close(wfd)
+        r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertLess(time.monotonic() - t0, 10)
+
     def test_stop_wins(self):
         # second-review follow-ups: model code can't reach the cancel flag, and can't outrun Stop or the step limit
         G.BRIDGE = Fake()
