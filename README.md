@@ -300,14 +300,7 @@ export OPENROUTER_API_KEY=...      # or keep it in ~/.config/claude-openrouter/e
 - **Spend.** Tracked in `~/.glidepad/agent-spend.json`; the sidecar refuses new model calls past `GLIDEPAD_AGENT_BUDGET_USD` (default 4).
 - **Limits.** The model's code runs through an allow-list (no `os`, `subprocess`, `open`, dunder access), which is a guard rail and not a sandbox. The yes-gate is a second model's judgement plus keywords, so it can still be wrong; treat it as a safety net, not a guarantee. Voice uses the phone browser's own speech recognition, so it needs HTTPS (Tailscale serve) or `localhost`, and it will transcribe anyone in the room. The agent sees one display at a time and can lose its way on a cluttered desktop.
 
-<p align="center">
-  <img src="docs/shots/voice-agent-phone-running.png" width="180" alt="Running with step lines">
-  <img src="docs/shots/voice-agent-phone-gate.png" width="180" alt="Waiting for yes">
-  <img src="docs/shots/voice-agent-phone-unsure.png" width="180" alt="Not sure it worked">
-  <img src="docs/shots/voice-agent-phone-keyboard-open.png" width="180" alt="Type box above the keyboard">
-</p>
-
-All states on a Samsung in Chrome: [docs/shots/voice-agent-phone-states.jpg](docs/shots/voice-agent-phone-states.jpg). Layout options considered: [voice-agent-layout-options.png](docs/shots/voice-agent-layout-options.png). Before: [voice-agent-before-overlap.jpg](docs/shots/voice-agent-before-overlap.jpg).
+<p align="center"><img src="docs/shots/voice-agent-layout-options.png" width="720" alt="Agent panel layout: status and step log on top, one control row with type, hold-to-talk and stop"></p>
 
 ## Wire protocol
 
