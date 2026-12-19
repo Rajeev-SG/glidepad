@@ -35,7 +35,7 @@ button{font:inherit;color:inherit}
   color:var(--mute);opacity:.4;transition:opacity .8s}
 #hint b{display:block;font-weight:500;font-size:13px;letter-spacing:.14em;text-transform:uppercase;margin-bottom:8px}
 #hint span{font-size:11.5px;line-height:1.7;opacity:.85}
-#hint.gone{opacity:0}
+#hint.gone,#hint.tight{opacity:0}
 .land #hint{display:none}
 #glow{position:absolute;left:0;top:0;width:96px;height:96px;margin:-48px 0 0 -48px;border-radius:50%;
   pointer-events:none;opacity:0;transition:opacity .2s;will-change:transform,opacity;
@@ -214,6 +214,122 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
 #zImg.on{visibility:visible}
 #zPh{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-size:12px;color:var(--mute);opacity:0;transition:opacity .3s;padding:0 20px}
 #zPh.on{opacity:.75}
+
+/* ---- voice agent (shown only when the Mac has agent mode on and the settings toggle is set) ----
+   Portrait: a resizable bottom sheet above the button bar (Peek / Half / Tall), the mic a round button on its top edge.
+   Landscape: mic at the top of the right rail, a slim status pill at the foot of the pad that expands into a log overlay.
+   The sheet only takes touches that land on it; the pad keeps everything else (touching the pad pauses the agent). */
+:root{--agBar:calc(var(--sab) + 62px);--agEase:cubic-bezier(.22,1.1,.34,1)}
+#ag{display:none}
+.agon #ag{display:block}
+.kbo #ag{display:none}                   /* typing to the Mac: the pad and key row get the room */
+#agSheet{position:absolute;left:calc(var(--sal) + 8px);right:calc(var(--sar) + 8px);bottom:var(--agBar);height:64px;
+  border-radius:20px 20px 16px 16px;background:#121217;border:1px solid rgba(255,255,255,.08);
+  box-shadow:0 -10px 30px rgba(0,0,0,.5);touch-action:none}
+#agSheet.anim{transition:height .4s var(--agEase),border-radius .3s}
+#agClip{position:absolute;inset:0;border-radius:inherit;overflow:hidden;display:flex;flex-direction:column}
+.agcomp #agClip{justify-content:flex-end}   /* short on room while typing: the field stays, the header gives way */
+#agHead{flex:none;position:relative;padding:13px 78px 4px 14px;touch-action:none;cursor:grab}
+#agGrip{position:absolute;left:50%;top:5px;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:rgba(255,255,255,.28);
+  transition:background .15s,width .15s,margin .15s,opacity .2s}
+#agSheet.drag #agGrip{background:rgba(255,255,255,.5);width:48px;margin-left:-24px}
+#agRow{display:flex;align-items:center;gap:6px;height:44px}
+#agInfo{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+#agPill{flex:none;font-size:10.5px;line-height:1;padding:4px 8px;border-radius:999px;background:#24243a;color:#9db4ff;white-space:nowrap}
+#agPill.run{background:#173022;color:#7ee0a0}
+#agPill.pause{background:#382b0e;color:#ffcc66}
+#agPill.gate{background:#3a1a1a;color:#ff9a8a}
+#agPill.live{background:#26305a;color:#b8c8ff}
+#agPeek{max-width:100%;font-size:13px;line-height:17px;color:#cfcfd6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#agPeek.hint{color:var(--mute)}
+#agPeek.pause{color:#ffcc66}
+#agPeek.gate{color:#ffb4a8}
+#agBtns{display:flex;gap:6px;flex:none}
+.rb{appearance:none;border:0;width:38px;height:38px;border-radius:50%;background:var(--btn);color:var(--mute);touch-action:none;
+  display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.rb svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rb:active{background:var(--btn-on)}
+#agStop{background:rgba(229,72,77,.16);color:#ff8f8f}
+#agStop svg{width:15px;height:15px}
+#agStop.dim{display:none}
+#agExp{display:none}
+#agBody{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 12px 10px;transition:opacity .2s}
+#agSheet.peek #agBody{opacity:0;pointer-events:none}
+#agLog{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;
+  border-top:1px solid rgba(255,255,255,.06);padding:0 2px;user-select:text;-webkit-user-select:text}
+#agLog:empty::before{content:"Nothing yet. Hold the mic and say what you want done on the Mac, or tap the pencil to type it.";display:block;padding:12px 0;color:var(--mute);font-size:13px;line-height:1.45}
+#agLog p{margin:0;padding:8px 0;border-bottom:1px solid #1b1b21;font-size:13.5px;line-height:1.35;color:#9a9aa3;overflow-wrap:anywhere}
+#agLog p:last-child{border-bottom:0;color:var(--fg)}
+#agLog small{display:block;margin-top:2px;font:10.5px/1.3 ui-monospace,Menlo,monospace;color:#6b6b74}
+#agLog p.you{color:#b8c8ff}
+#agLog p.you.interim{font-style:italic;opacity:.8}
+#agLog p.ok{color:#7ee0a0}
+#agLog p.warn{color:#ffcc66}
+#agLog p.bad{color:#ff9a8a}
+#agGate{flex:none;display:none;margin-top:8px;background:#2a1717;border:1px solid #9c3d3d;border-radius:14px;padding:10px 12px 12px}
+#agGate.on{display:block}
+#agGate b{font-size:10.5px;letter-spacing:.08em;color:#ff9a8a}
+#agGateTxt{font-size:14px;line-height:1.35;margin:4px 0 10px;max-height:4.1em;overflow:auto}
+#agGate .row{display:flex;gap:8px}
+#agGate button{flex:1;height:48px;border:0;border-radius:12px;font-size:16px;font-weight:500;background:#34343a;color:#fff;touch-action:none}
+#agGate button.y{background:#c23b3b}
+#agComposer{flex:none;display:none;gap:8px;align-items:center;height:62px;padding:4px 8px 8px;border-top:1px solid rgba(255,255,255,.06)}
+.agcomp #agComposer{display:flex}
+.agcomp #bar,.agcomp #media{display:none}
+.agcomp #agSheet{bottom:calc(var(--sab) + var(--agKb,0px) + 6px)}
+#agTxt{flex:1;min-width:0;height:46px;border-radius:23px;border:1px solid var(--line);background:#1a1a20;color:var(--fg);padding:0 16px;font-size:16px;
+  user-select:text;-webkit-user-select:text;touch-action:manipulation;outline:none}
+#agTxt:focus{border-color:var(--accent)}
+#agSend{appearance:none;border:0;height:46px;padding:0 18px;border-radius:23px;background:var(--accent);color:#0a0a0c;font-size:15px;font-weight:500;touch-action:manipulation}
+/* the mic: a round button sitting on the sheet's top edge, reachable at every size */
+#agMicWrap{position:absolute;right:9px;top:-27px;width:60px;display:flex;flex-direction:column;align-items:center;gap:5px;z-index:1}
+#agMic{position:relative;width:58px;height:58px;border-radius:50%;border:0;padding:0;background:radial-gradient(circle at 50% 35%,#7b98ff,#3a4cd0);color:#fff;touch-action:none;
+  box-shadow:0 0 0 5px #121217,0 8px 20px rgba(30,50,190,.5);display:flex;align-items:center;justify-content:center;flex:none;
+  transition:transform .12s,box-shadow .15s,background .2s}
+#agMic svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#agMic .ic-play{display:none;fill:currentColor;stroke:none}
+#agMic.resume{background:radial-gradient(circle at 50% 35%,#ffd480,#c98316);color:#1a1205}
+#agMic.resume .ic-mic{display:none}
+#agMic.resume .ic-play{display:block}
+#agMic.live{transform:scale(1.08);box-shadow:0 0 0 5px #121217,0 0 26px #5a7cff}
+#agMic.live::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid rgba(150,175,255,.85);animation:agRing 1.1s ease-out infinite;pointer-events:none}
+@keyframes agRing{from{transform:scale(1);opacity:.9}to{transform:scale(1.6);opacity:0}}
+#agLbl{font-size:9px;letter-spacing:.08em;color:var(--mute);white-space:nowrap;pointer-events:none}
+#agSheet.pulse{animation:agPulse .9s ease-in-out 3}
+@keyframes agPulse{50%{box-shadow:0 -10px 30px rgba(0,0,0,.5),0 0 0 2px rgba(255,120,110,.7),0 0 28px rgba(255,90,80,.5)}}
+/* the pad keeps the space above the sheet: hint centred in it, play/seek pill riding on the sheet's edge */
+.agon:not(.land) #hint{top:calc((var(--agTop,240px) + 100% - var(--agBar) - var(--agH,64px) - 84px) / 2);transform:translateY(-50%);transition:opacity .8s,top .4s var(--agEase)}
+.agon:not(.land) #media{bottom:calc(var(--agBar) + var(--agH,64px) + 14px);transition:opacity .2s,transform .2s,bottom .4s var(--agEase)}
+.agmtight #media{opacity:0;pointer-events:none}
+.agdrag #hint,.agdrag #media{transition-property:opacity,transform!important}
+#agGhost{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px dashed #7ee0a0;border-radius:50%;pointer-events:none;
+  box-shadow:0 0 10px rgba(126,224,160,.7);opacity:0;transition:opacity .2s}
+#agGhost.on{opacity:1}
+/* landscape: translucent pill / overlay inside the pad area, mic + stop in the right rail (follows Left-handed) */
+#agRail{display:none}
+.agon.land #agRail{display:flex;gap:6px;justify-content:center;align-items:center;flex:none}
+.land #agMicWrap{display:none}
+.land #agMic{width:52px;height:52px;box-shadow:0 6px 16px rgba(30,50,190,.45)}
+.land #agMic.live{box-shadow:0 0 22px #5a7cff}
+.land #agStop{width:30px;height:52px;border-radius:15px}
+.land #agSheet{left:calc(var(--rw) + var(--sal) + 12px);right:calc(var(--rw) + var(--sar) + 12px);bottom:calc(var(--sab) + 10px);max-width:600px;margin:0 auto;
+  border-radius:16px;background:rgba(16,16,21,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 8px 28px rgba(0,0,0,.45)}
+.land #agSheet.peek{border-radius:21px;background:rgba(24,24,30,.72);pointer-events:none}
+.land #agSheet.peek #agExp{pointer-events:auto}
+.land #agHead{padding:12px 6px 2px 12px}
+.land #agSheet.peek #agHead{padding:0 2px 0 6px}
+.land #agSheet.peek #agGrip{opacity:0}
+.land #agRow{height:40px}
+.land #agInfo{flex-direction:row;align-items:center;gap:8px}
+.land #agPeek{flex:1;min-width:0}
+.land #agExp{display:flex;background:transparent;width:36px;height:36px}
+.land #agExp svg{transition:transform .25s}
+.land #agSheet:not(.peek) #agExp svg{transform:rotate(180deg)}
+.land #agSheet.peek #agTypeBtn,.agcomp #agTypeBtn{display:none}
+.land.agcomp .rail{display:none}
+.land.agcomp #agSheet{left:calc(var(--sal) + 8px);right:calc(var(--sar) + 8px);bottom:calc(var(--agKb,0px) + 6px)}
+@media (prefers-reduced-motion:reduce){#agSheet.anim,.agon #hint,.agon #media{transition-duration:.01s!important}#agMic.live::after,#agSheet.pulse{animation:none}}
+@media (max-width:370px){#agHead{padding-right:74px}#agMicWrap{right:7px}#agMic{width:54px;height:54px}}
 </style>
 <script>
 /* pick the layout before first paint so a sideways launch never flashes the portrait UI */
@@ -239,7 +355,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
   <div id="mmHead"><span id="mmName"></span><span id="mmDots"></span>
     <button id="mmTog" aria-label="Collapse minimap"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button></div>
   <div id="mmView"><div id="mmIn"><canvas id="mmCv"></canvas><div id="mmCur"></div>
-    <div id="mmArr"><svg viewBox="0 0 16 16"><path d="M15 8L4 2.5 6.5 8 4 13.5z"/></svg></div><div id="mmRip"></div></div>
+    <div id="mmArr"><svg viewBox="0 0 16 16"><path d="M15 8L4 2.5 6.5 8 4 13.5z"/></svg></div><div id="mmRip"></div><div id="agGhost"></div></div>
     <div id="mmHint">Grant Screen Recording on the Mac for live preview</div></div>
   <button id="mmPill" aria-label="Expand minimap"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><span id="mmPName">Minimap</span></button>
 </div>
@@ -265,6 +381,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
   <button class="b tall" id="lBtnL" aria-label="Left click">Left<br>click</button>
 </div>
 <div id="railR" class="rail">
+  <div id="agRail"></div>
   <button class="b" id="rSet" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   <div class="row">
     <button class="b" id="rKb" aria-label="Keyboard"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg></button>
@@ -299,6 +416,38 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
   <button class="m" id="kclose" aria-label="Hide keyboard">⌄</button>
 </div>
 
+<div id="ag">
+  <div id="agSheet" class="peek" role="region" aria-label="Voice agent">
+    <div id="agMicWrap">
+      <button id="agMic" aria-label="Hold to talk to the agent"><svg class="ic-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><svg class="ic-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></button>
+      <div id="agLbl">HOLD TO TALK</div>
+    </div>
+    <div id="agClip">
+      <div id="agHead" aria-label="Drag or tap to resize">
+        <div id="agGrip"></div>
+        <div id="agRow">
+          <div id="agInfo"><span id="agPill">Agent ready</span><span id="agPeek"></span></div>
+          <div id="agBtns">
+            <button class="rb" id="agTypeBtn" aria-label="Type instead"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></button>
+            <button class="rb dim" id="agStop" aria-label="Stop the agent"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor" stroke="none"/></svg></button>
+            <button class="rb" id="agExp" aria-label="Show the agent log"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <div id="agBody">
+        <div id="agLog" aria-live="polite"></div>
+        <div id="agGate"><b>NEEDS YOUR OK</b><div id="agGateTxt"></div>
+          <div class="row"><button class="y" id="agYes">Yes</button><button id="agNo">No</button></div></div>
+      </div>
+      <div id="agComposer">
+        <button class="rb" id="agCloseType" aria-label="Close typing"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <input id="agTxt" type="text" autocapitalize="sentences" enterkeyhint="send" placeholder="Type to the agent" aria-label="Type to the agent">
+        <button id="agSend">Send</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="scrim"></div>
 <div id="sheet" role="dialog" aria-label="Settings">
   <div class="grab"></div>
@@ -312,6 +461,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
   <label class="tg"><span>Always show play/seek bar</span><input type="checkbox" id="t_mediaAlways"></label>
   <label class="tg"><span>Glow effects</span><input type="checkbox" id="t_fx"></label>
   <label class="tg"><span>Show minimap</span><input type="checkbox" id="t_minimap"></label>
+  <label class="tg" id="tgAgent" style="display:none"><span>Voice agent (computer use)</span><input type="checkbox" id="t_agent"></label>
   <label class="tg"><span>Left-handed (landscape)</span><input type="checkbox" id="t_lefty"></label>
   <div id="meta"></div>
 </div>
@@ -325,7 +475,7 @@ const now = () => performance.now();
 
 /* ---------------- settings ---------------- */
 const KEY_SETTINGS = 'touchpad.settings.v1';
-const DEF = { sens: 1.5, accel: 1.1, scroll: 1.8, natural: true, tap: true, haptics: true, mediaAlways: true, fx: true, minimap: true, mmCollapsed: false, lefty: false, pointMode: false };
+const DEF = { sens: 1.5, accel: 1.1, scroll: 1.8, natural: true, tap: true, haptics: true, mediaAlways: true, fx: true, minimap: true, agent: false, agSheet: 'peek', mmCollapsed: false, lefty: false, pointMode: false };
 const S = Object.assign({}, DEF);
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY_SETTINGS) || '{}')); } catch (_) {}
 // Reduced motion: effects default off unless the user has switched them on themselves.
@@ -419,6 +569,7 @@ function connect() {
   };
   s.onmessage = e => {
     const d = e.data;
+    if (typeof d === 'string') { agentMsg(d); return; }
     if (!(d instanceof ArrayBuffer) || d.byteLength < 2) return;
     const v = new DataView(d);
     const ty = v.getUint8(0);
@@ -1407,7 +1558,7 @@ $('bar').addEventListener('touchmove', stop, { passive: false });
    closes) the viewport height lies, so the layout stays put unless the device itself rotates. */
 let modeHold = 0, orientEvt = false;
 function calcLand() {
-  if (kbOpen || now() < modeHold) {
+  if (kbOpen || R.classList.contains('agcomp') || now() < modeHold) {   // soft keyboard up: the short viewport must not read as landscape
     if (!orientEvt) return land;
     const so = screen.orientation;
     if (so && so.type) return so.type.indexOf('landscape') === 0 && Math.min(screen.width, screen.height) <= 500;
@@ -1421,6 +1572,7 @@ function applyMode() {
   releaseAll();
   mmRetarget();
   placeRow(); zSync();
+  agMode();
 }
 // Point the shared preview pipeline (frames, cursor dot, edge arrow) at the minimap or the pad preview.
 function mmRetarget() {
@@ -1546,6 +1698,327 @@ function zDone(ok) {
 zLoad.onload = () => zDone(true);
 window.addEventListener('resize', () => { if (zWant) setTimeout(zSync, 150); });
 zLoad.onerror = () => zDone(false);
+
+/* ---------------- voice agent ----------------
+   Portrait: a bottom sheet above the button bar. Drag its header (or flick) between Peek, Half and Tall; tap it to
+   toggle Peek/Half. The last size the user picked is remembered (S.agSheet). It grows on its own only to help (a task
+   starts, a yes/no card appears) and settles back after the task, but never once the user has moved it during that task.
+   Landscape: the mic sits in the right rail; a status pill at the foot of the pad expands into a log overlay.
+   The sheet takes only touches that land on it, so the pad above it stays a full touchpad (and touching it pauses the agent). */
+const ag = {
+  avail: false, state: 'idle', why: '', rec: null, talking: false, ghostT: 0, micT: 0, interim: null,
+  sheet: $('agSheet'), head: $('agHead'), pill: $('agPill'), peek: $('agPeek'), log: $('agLog'), gateEl: $('agGate'), gateTxt: $('agGateTxt'),
+  mic: $('agMic'), micWrap: $('agMicWrap'), lbl: $('agLbl'), txt: $('agTxt'), ghostEl: $('agGhost'), stop: $('agStop'),
+  btns: $('agBtns'), exp: $('agExp'), rail: $('agRail'),
+  h: 0, top: 0, det: 'peek', preFit: 'half', fitH: 0, compBase: 'peek', comp: false, isPeek: true, land: null,
+  busy: false, dragged: false, touched: false, settleT: 0, pulseT: 0, pinned: true, last: '', landOpen: false, landH: 0,
+};
+const AG_PEEK = 64, AG_PEEK_L = 42, AG_COMP = 72, DETS = ['peek', 'half', 'tall'];
+const RM = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function agSend(o) { if (open && ws) ws.send(JSON.stringify(o)); }
+const agOn = () => R.classList.contains('agon');
+function agShow() {
+  const was = agOn();
+  R.classList.toggle('agon', ag.avail && S.agent);
+  if (agOn() && !was) { ag.land = null; agMode(); }
+  else if (!agOn()) { hint.classList.remove('tight'); R.classList.remove('agmtight'); if (ag.comp) compose(false); }
+}
+// Put the mic and Stop where this layout wants them, and size the sheet for it.
+function agMode() {
+  if (!agOn()) return;
+  if (ag.land !== land) {
+    ag.land = land;
+    if (land) { ag.rail.appendChild(ag.mic); ag.rail.appendChild(ag.stop); ag.det = ag.landOpen ? 'open' : 'peek'; }
+    else { ag.micWrap.insertBefore(ag.mic, ag.lbl); ag.btns.insertBefore(ag.stop, ag.exp); ag.det = S.agSheet || 'peek'; }
+    if (ag.comp && land && ag.det === 'peek') ag.det = 'open';
+  }
+  agLayout();
+}
+function agLayout() {
+  if (!agOn()) return;
+  if (!land) {                               // the pad's free area starts where the minimap ends
+    const m = $('mm'), b = (m.classList.contains('off') ? $('status') : m).getBoundingClientRect().bottom;
+    ag.top = Math.ceil(b + 8); R.style.setProperty('--agTop', ag.top + 'px');
+  }
+  let kbOff = 0;                             // iOS keeps the layout viewport under the keyboard: lift the sheet ourselves
+  if (ag.comp && vv) kbOff = Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height)));
+  R.style.setProperty('--agKb', kbOff + 'px');
+  agFit(false);
+}
+if (window.ResizeObserver) new ResizeObserver(agLayout).observe($('mm'));
+window.addEventListener('resize', agLayout);
+if (vv) { vv.addEventListener('resize', agLayout); vv.addEventListener('scroll', agLayout); }
+
+/* sizes: the sheet is bottom-anchored, so its bottom edge is fixed whatever its height */
+function agMetrics() {
+  const b = ag.sheet.getBoundingClientRect().bottom;
+  if (land) {
+    const max = Math.max(AG_PEEK_L + 60, Math.round((b - pvName.getBoundingClientRect().bottom - 8) * (ag.comp ? 1 : 0.8)));
+    return { peek: AG_PEEK_L, open: Math.min(max, Math.max(140, Math.round((b - pvName.getBoundingClientRect().bottom) * 0.42))), max };
+  }
+  const m = $('mm'), top = (m.classList.contains('off') ? $('status') : m).getBoundingClientRect().bottom + 8 + 28;  // + room for the mic
+  const max = Math.max(AG_PEEK + 40, Math.round(b - top));
+  return { peek: AG_PEEK, half: Math.min(max, Math.max(170, Math.round(window.innerHeight * 0.38))), tall: max, max };
+}
+function agTarget(det, M) {
+  M = M || agMetrics();
+  let h = det === 'fit' ? ag.fitH : det === 'open' ? (ag.landH || M.open) : (M[det] || M.peek);
+  if (ag.comp) h += AG_COMP;
+  return Math.max(Math.min(h, M.max), M.peek);
+}
+function agSetH(h, anim) {
+  h = Math.round(h);
+  ag.sheet.classList.toggle('anim', !!anim && !RM.matches);
+  if (h !== ag.h) { ag.h = h; ag.sheet.style.height = h + 'px'; R.style.setProperty('--agH', h + 'px'); }
+  // the pad hint only shows when it fits between the minimap and the play/seek pill above the sheet
+  const free = window.innerHeight - 62 - h - ag.top;
+  hint.classList.toggle('tight', !land && free - 84 < 110);
+  R.classList.toggle('agmtight', !land && free < 132);      // no room for the play/seek pill either: tuck it away
+  const pk = !ag.comp && h < (land ? AG_PEEK_L : AG_PEEK) + 30;
+  if (pk !== ag.isPeek) {
+    ag.isPeek = pk; ag.sheet.classList.toggle('peek', pk);
+    ag.exp.setAttribute('aria-label', pk ? 'Show the agent log' : 'Hide the agent log');
+    agPeekRender();
+  }
+}
+function agGo(det, anim) { ag.det = det; agSetH(agTarget(det), anim !== false); }
+function agFit(anim) { agSetH(agTarget(ag.det), anim); }
+function agUser(det) {                       // the user chose this size: remember it, and stop auto-sizing for this task
+  ag.touched = true; if (ag.busy) ag.dragged = true;
+  if (land) { ag.landOpen = det !== 'peek'; if (ag.comp && det === 'peek') det = 'open'; }
+  else { S.agSheet = det; save(); }
+  if (ag.comp) ag.compBase = det;
+  clearTimeout(ag.settleT);
+  agGo(det);
+}
+function agSettle() {
+  if (ag.touched || ag.busy || ag.comp || dg) return;
+  agGo(land ? (ag.landOpen ? 'open' : 'peek') : (S.agSheet || 'peek'));
+}
+function agPulse() {
+  const s = ag.sheet; s.classList.remove('pulse'); void s.offsetWidth; s.classList.add('pulse');
+  clearTimeout(ag.pulseT); ag.pulseT = setTimeout(() => s.classList.remove('pulse'), 2800);
+}
+function agGateFit() {                       // grow just enough to show the whole yes/no card (and the line before it)
+  agPulse();
+  if (ag.dragged && ag.isPeek) return;       // they folded it away this task: pulse and show the question in the header only
+  ag.fitH = (land ? 56 : AG_PEEK) + ag.gateEl.offsetHeight + 18 + 46;
+  if (ag.det !== 'fit') ag.preFit = ag.det;
+  if (agTarget(ag.det) < agTarget('fit')) agGo('fit');
+}
+ag.sheet.addEventListener('pointerdown', () => { ag.touched = true; clearTimeout(ag.settleT); }, true);
+
+/* drag the header: follows the finger (rubber-banded past the ends), then snaps; a flick goes to the next size */
+let dg = null;
+const rubber = x => 40 * (1 - 1 / (x / 90 + 1));
+ag.head.addEventListener('pointerdown', e => {
+  if (dg || e.button > 0 || e.target.closest('button')) return;
+  e.preventDefault();
+  const h0 = ag.sheet.getBoundingClientRect().height;
+  dg = { id: e.pointerId, y0: e.clientY, ly: e.clientY, lt: e.timeStamp, t0: e.timeStamp, h0, h: h0, v: 0, moved: false, M: agMetrics(), raf: 0 };
+  try { ag.head.setPointerCapture(e.pointerId); } catch (_) {}
+  agSetH(h0, false);                         // catch it mid-animation
+});
+ag.head.addEventListener('pointermove', e => {
+  if (!dg || e.pointerId !== dg.id) return;
+  const dy = dg.y0 - e.clientY;
+  if (!dg.moved) {
+    if (dy * dy < 36) return;
+    dg.moved = true; ag.sheet.classList.add('drag'); R.classList.add('agdrag');
+  }
+  const dt = e.timeStamp - dg.lt;
+  if (dt > 0) { const v = (dg.ly - e.clientY) / dt; dg.v = dt > 50 ? v : dg.v * 0.35 + v * 0.65; }
+  dg.ly = e.clientY; dg.lt = e.timeStamp;
+  const lo = dg.M.peek + (ag.comp ? AG_COMP : 0), hi = dg.M.max, raw = dg.h0 + dy;
+  dg.h = raw > hi ? hi + rubber(raw - hi) : raw < lo ? lo - rubber(lo - raw) : raw;
+  if (!dg.raf) dg.raf = requestAnimationFrame(() => { if (dg) { dg.raf = 0; agSetH(dg.h, false); } });
+});
+function agDragEnd(e) {
+  if (!dg || e.pointerId !== dg.id) return;
+  const d = dg; dg = null; cancelAnimationFrame(d.raf);
+  ag.sheet.classList.remove('drag'); R.classList.remove('agdrag');
+  if (!d.moved) {
+    if (e.type !== 'pointercancel' && e.timeStamp - d.t0 < 450) agUser(land ? 'peek' : (ag.det === 'peek' ? 'half' : 'peek'));
+    else agFit(true);
+    return;
+  }
+  if (e.timeStamp - d.lt > 80) d.v = 0;      // held still before letting go: no flick
+  const h = d.h, v = d.v, M = d.M, c = ag.comp ? AG_COMP : 0;
+  if (land) {                                // free height; pull it low (or flick down) to fold it back into the pill
+    if (h - c < AG_PEEK_L + 70 || v < -0.5) { agUser('peek'); return; }
+    ag.landH = Math.min(M.max, Math.max(120, Math.round(h - c + v * 90)));
+    agUser('open'); return;
+  }
+  const pts = DETS.map(k => agTarget(k, M));
+  let k = 0;
+  if (Math.abs(v) > 0.4) {
+    if (v > 0) { k = 2; for (let i = 0; i < 3; i++) if (pts[i] > h + 4) { k = i; break; } }
+    else { k = 0; for (let i = 2; i >= 0; i--) if (pts[i] < h - 4) { k = i; break; } }
+  } else {
+    const p = h + v * 150;
+    for (let i = 1; i < 3; i++) if (Math.abs(pts[i] - p) < Math.abs(pts[k] - p)) k = i;
+  }
+  agUser(DETS[k]);
+}
+ag.head.addEventListener('pointerup', agDragEnd);
+ag.head.addEventListener('pointercancel', agDragEnd);
+ag.exp.addEventListener('click', () => agUser(ag.isPeek ? 'open' : 'peek'));
+
+/* log: newest at the bottom; stays pinned there unless the user has scrolled up to read */
+ag.log.addEventListener('scroll', () => { const L = ag.log; ag.pinned = L.scrollHeight - L.scrollTop - L.clientHeight < 28; }, { passive: true });
+if (window.ResizeObserver) new ResizeObserver(() => { if (ag.pinned) ag.log.scrollTop = ag.log.scrollHeight; }).observe(ag.log);
+function agPill(text, cls) { ag.pill.textContent = text; ag.pill.className = cls || ''; }
+function agPeekRender() {                    // header line: the latest step in Peek, otherwise what you can do now
+  const st = ag.state;
+  let t = '', c = '';
+  if (ag.interim) t = ag.interim.textContent;
+  else if (st === 'paused') { t = 'Say “carry on” or tap ▶'; c = 'pause'; }
+  else if (st === 'gate') { t = ag.isPeek ? ag.gateTxt.textContent : 'Say yes or no, or tap below'; c = 'gate'; }
+  else if (ag.comp) { t = ag.last || 'Type what to do, then Send'; c = ag.last ? '' : 'hint'; }
+  else if (!ag.isPeek) { t = ag.busy ? 'Touch the pad to take over' : 'Hold the mic to talk, or tap ✎ to type'; c = 'hint'; }
+  else if (ag.last) t = ag.last;
+  else { t = 'Hold the mic and say what to do'; c = 'hint'; }
+  ag.peek.textContent = t; ag.peek.className = c;
+}
+function agRow(text, meta, cls) {
+  const p = document.createElement('p'); if (cls) p.className = cls;
+  p.appendChild(document.createTextNode(text));
+  if (meta) { const sm = document.createElement('small'); sm.textContent = meta; p.appendChild(sm); }
+  if (ag.interim) ag.log.insertBefore(p, ag.interim); else ag.log.appendChild(p);
+  while (ag.log.children.length > 60) ag.log.removeChild(ag.log.firstChild);
+  if (ag.pinned) ag.log.scrollTop = ag.log.scrollHeight;
+  ag.last = text; agPeekRender();
+  return p;
+}
+function agState(st, why) {
+  const prev = ag.state;
+  ag.state = st; ag.why = why || '';
+  const paused = st === 'paused', busy = !(st === 'idle' || st === 'off');
+  ag.mic.classList.toggle('resume', paused);
+  ag.mic.setAttribute('aria-label', paused ? 'Resume the agent' : 'Hold to talk to the agent');
+  ag.lbl.textContent = paused ? 'RESUME' : (st === 'gate' ? 'YES / NO' : 'HOLD TO TALK');
+  ag.stop.classList.toggle('dim', !busy);
+  ag.gateEl.classList.toggle('on', st === 'gate');
+  if (!busy) agPill(st === 'off' ? 'Agent asleep' : 'Agent ready');
+  else if (paused) agPill(why === 'touch' ? '⏸ You took over' : '⏸ Paused', 'pause');
+  else if (st === 'gate') agPill('Needs your OK', 'gate');
+  else agPill('● ' + (st === 'looking' ? 'Looking' : st === 'thinking' ? 'Thinking' : st === 'checking' ? 'Checking it is safe' : 'Acting'), 'run');
+  if (st !== 'acting') ghostHide();
+  if (busy && !ag.busy) {                    // a task started: make room for its steps (only from Peek)
+    ag.busy = true; ag.dragged = false; clearTimeout(ag.settleT);
+    if (!land && ag.det === 'peek' && !ag.comp) agGo('half');
+  } else if (!busy && ag.busy) {             // it ended: back to the user's own size in a moment, unless they touch the sheet
+    ag.busy = false; ag.touched = false; clearTimeout(ag.settleT);
+    ag.settleT = setTimeout(agSettle, 4000);
+  }
+  if (st === 'gate') agGateFit();
+  else if (prev === 'gate' && ag.det === 'fit') agGo(ag.preFit);
+  if (st === 'gate' && ag.pinned) ag.log.scrollTop = ag.log.scrollHeight;
+  agPeekRender();
+}
+function ghostHide() { ag.ghostEl.classList.remove('on'); clearTimeout(ag.ghostT); }
+function ghostShow(g) {
+  if (selI < 0 || !D.length) return;
+  const d = D[selI]; let p = null;
+  if (!mmLive && !land) p = [lox + (g.x - lminX) * lk, loy + (g.y - lminY) * lk];
+  else if (g.d === d.id) p = [rx + (g.x - d.x) / d.w * rw, ry + (g.y - d.y) / d.h * rh];
+  if (!p) return;
+  if (ag.ghostEl.parentNode !== vIn) vIn.appendChild(ag.ghostEl);
+  ag.ghostEl.style.transform = 'translate3d(' + p[0] + 'px,' + p[1] + 'px,0)';
+  ag.ghostEl.classList.add('on');
+  clearTimeout(ag.ghostT); ag.ghostT = setTimeout(ghostHide, 2500);
+}
+function showTarget(id) {                  // the minimap shows the display the agent is working on
+  if (!id) return;
+  const i = D.findIndex(d => d.id === id);
+  if (i >= 0 && i !== selI) mmSelect(i, i > selI ? 1 : -1);
+}
+function agentMsg(txt) {
+  let m; try { m = JSON.parse(txt); } catch (_) { return; }
+  switch (m.ev) {
+    case 'hello': ag.avail = !!m.agent; $('tgAgent').style.display = ag.avail ? '' : 'none'; agShow(); if (m.paused) agState('paused'); break;
+    case 'state': agState(m.state, m.why); break;
+    case 'target': showTarget(m.d); break;
+    case 'heard': agRow('“' + m.text + '”', '', 'you'); break;
+    case 'ghost': ghostShow(m); break;
+    case 'step': agRow(m.line, 'step ' + m.n + ' · model ' + m.model_s + 's · action ' + m.act_s + 's'); buzz(); break;
+    case 'gate': ag.gateTxt.textContent = m.text; if (ag.state === 'gate') agGateFit(); agPeekRender(); try { navigator.vibrate && navigator.vibrate([60, 40, 60]); } catch (_) {} break;
+    case 'done': {
+      const meta = m.steps + ' step' + (m.steps === 1 ? '' : 's') + ' · $' + (m.spend || 0).toFixed(4);
+      if (m.status === 'success' && m.verified !== 'no' && m.verified !== 'unsure') agRow('✓ Done' + (m.answer ? ': ' + m.answer : ''), meta, 'ok');
+      else if (m.status === 'success') agRow('? Not sure it worked: ' + (m.note || 'the screen does not clearly show the result'), meta, 'warn');
+      else if (m.status === 'declined') agRow('✕ ' + m.answer, meta, 'bad');
+      else agRow('✕ Stopped: ' + (m.answer || m.status), meta, 'bad');
+      break; }
+    case 'error': agRow('⚠ ' + m.msg, '', 'bad'); break;
+  }
+}
+const YES = /\b(yes|yeah|yep|yup|ok|okay|sure|go ahead|do it|confirm|approved?)\b/i, NO = /\b(no|nope|nah|stop|cancel|don'?t|negative)\b/i;
+const GO = /^\s*(carry on|continue|resume|go on|keep going|go ahead|proceed)\b/i, HALT = /^\s*(stop|cancel|abort|never ?mind|halt)\b/i;
+function utter(t) {
+  t = (t || '').trim(); if (!t) return;
+  if (ag.state === 'gate') { agSend({ a: 'answer', yes: YES.test(t) && !NO.test(t) }); return; }   // only a clear yes is a yes
+  if (ag.state === 'paused' && GO.test(t)) { agSend({ a: 'resume' }); return; }
+  if (HALT.test(t)) { agSend({ a: 'stop' }); return; }
+  agSend({ a: 'say', text: t, d: +new URLSearchParams(location.search).get('agentDisplay') || (selI >= 0 ? D[selI].id : 0) });   // ?agentDisplay=<id> pins the target
+}
+window.glidepadSay = utter;   // used by tests and the type box
+window.glidepadAgentEvent = agentMsg;   // lets tests replay server events
+function interimSet(text) {
+  if (!ag.interim) { ag.interim = document.createElement('p'); ag.interim.className = 'you interim'; ag.log.appendChild(ag.interim); }
+  ag.interim.textContent = '“' + text + '”'; if (ag.pinned) ag.log.scrollTop = ag.log.scrollHeight;
+  agPeekRender();
+}
+function interimClear() { if (ag.interim) { ag.interim.remove(); ag.interim = null; agPeekRender(); } }
+function micDown(e) {
+  e.preventDefault(); buzz();
+  if (ag.state === 'paused') { agSend({ a: 'resume' }); return; }
+  if (!SR) { agRow('Voice input is not available in this browser. Use the pencil button to type.', '', 'warn'); return; }
+  if (ag.talking) return;
+  const r = new SR(); r.lang = 'en-GB'; r.interimResults = true; r.continuous = false;
+  let fin = '';
+  r.onresult = ev => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) { if (ev.results[i].isFinal) fin += ev.results[i][0].transcript; else interim += ev.results[i][0].transcript; }
+    interimSet(fin + interim);
+  };
+  r.onerror = ev => { agRow('Mic: ' + ev.error + (ev.error === 'not-allowed' ? ' (allow the microphone for this site)' : ''), '', 'bad'); };
+  r.onend = () => { clearTimeout(ag.micT); ag.talking = false; ag.mic.classList.remove('live'); ag.rec = null; interimClear(); agState(ag.state, ag.why); if (fin.trim()) utter(fin); };
+  ag.rec = r; ag.talking = true; ag.mic.classList.add('live'); agPill('● Listening…', 'live'); ag.lbl.textContent = 'LISTENING';
+  try { ag.mic.setPointerCapture(e.pointerId); } catch (_) {}
+  clearTimeout(ag.micT); ag.micT = setTimeout(() => { if (ag.rec) try { ag.rec.stop(); } catch (_) {} }, 12000);   // never listen on its own for long
+  try { r.start(); } catch (_) { ag.talking = false; ag.mic.classList.remove('live'); agState(ag.state, ag.why); }
+}
+function micUp(e) { e.preventDefault(); if (ag.rec) try { ag.rec.stop(); } catch (_) {} }
+ag.mic.addEventListener('pointerdown', micDown);
+['pointerup', 'pointercancel'].forEach(t => ag.mic.addEventListener(t, micUp));
+const tap = (id, fn) => $(id).addEventListener('pointerdown', e => { e.preventDefault(); fn(); });
+tap('agYes', () => agSend({ a: 'answer', yes: true }));
+tap('agNo', () => agSend({ a: 'answer', yes: false }));
+tap('agStop', () => agSend({ a: 'stop' }));
+// Typing: the sheet grows by one row for the field + Send and rides above the soft keyboard; closing restores its size.
+function compose(on) {
+  if (on === ag.comp) return;
+  ag.comp = on; R.classList.toggle('agcomp', on);
+  if (on) {
+    ag.compBase = ag.det;
+    if (land && ag.det === 'peek') ag.det = 'open';
+    setTimeout(() => ag.txt.focus(), 0);
+  } else { ag.txt.blur(); ag.det = ag.compBase; }
+  agLayout(); agFit(true); agPeekRender();
+  setTimeout(agLayout, 80); setTimeout(agLayout, 450);   // the keyboard is still sliding in or out
+}
+tap('agTypeBtn', () => compose(true));
+tap('agCloseType', () => compose(false));
+function typedSend() { const t = ag.txt.value; ag.txt.value = ''; compose(false); utter(t); }
+$('agSend').addEventListener('click', typedSend);
+ag.txt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); typedSend(); } else if (e.key === 'Escape') compose(false); });
+$('ag').addEventListener('touchmove', e => { if (!e.target.closest('#agLog')) e.preventDefault(); }, { passive: false });
+ag.rail.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+$('t_agent').checked = S.agent;
+$('t_agent').addEventListener('change', e => { S.agent = e.target.checked; save(); if (!S.agent) agSend({ a: 'stop' }); agShow(); });
+agPeekRender();
 
 R.classList.toggle('lefty', !!S.lefty);
 renderSeg();
