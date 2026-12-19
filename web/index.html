@@ -1241,20 +1241,26 @@ const mmShown = () => land || (S.minimap && !S.mmCollapsed);   // stream + draw 
 /* Frame acks (0x15): tell the Mac how many video/JPEG frames arrived so it can cap frames in flight on a slow link. */
 let rxFrames = 0, ackTimer = 0;
 function ackStart() { clearInterval(ackTimer); rxFrames = 0; ackTimer = setInterval(() => { if (rxFrames && open && ws) { ws.send(new Uint8Array([0x15, Math.min(rxFrames, 255)])); rxFrames = 0; } }, 50); }
-let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0;
+let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0, vidNeedKey = true, vidAskAt = 0;
+/* Lost sync (decoder behind, display mismatch): discard deltas until a keyframe, and ask the Mac for one (re-sending 0x14 does that). */
+function vidResync() {
+  vidNeedKey = true;
+  const t = now();
+  if (open && ws && t - vidAskAt > 400) { vidAskAt = t; ws.send(new Uint8Array([0x14, 1])); }
+}
 (function vidProbe() {
   if (!window.VideoDecoder || !window.EncodedVideoChunk || /[?&]jpeg=1/.test(location.search)) return;
   VideoDecoder.isConfigSupported({ codec: 'avc1.42001f', optimizeForLatency: true }).then(r => { if (r && r.supported) { vidOk = true; if (open) mmSync(); } }).catch(() => {});
 })();
-function vidReset() { if (vidDec && vidDec.state !== 'closed') try { vidDec.close(); } catch (_) {} vidDec = null; vidSps = ''; }
+function vidReset() { vidNeedKey = true; if (vidDec && vidDec.state !== 'closed') try { vidDec.close(); } catch (_) {} vidDec = null; vidSps = ''; }
 function vidFail() {                    // decoder broke: tell the Mac to send JPEG instead
   vidReset(); vidOk = false;
   if (open && ws) { ws.send(new Uint8Array([0x14, 0])); mmSubId = 0; vidSent = false; mmSync(); }
 }
 function vidFrame(buf) {
-  if (!mmShown() || selI < 0) return;
+  if (!mmShown() || selI < 0) { vidResync(); return; }
   const id = new DataView(buf).getUint32(1, LE);
-  if (id !== D[selI].id) return;
+  if (id !== D[selI].id) { vidResync(); return; }
   const key = new DataView(buf).getUint8(5) === 1, u = new Uint8Array(buf, 6);
   if (key) {
     const sps = Array.from(u.subarray(5, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -1263,16 +1269,17 @@ function vidFrame(buf) {
       vidDec = new VideoDecoder({ output: f => { gotBmp(id, f); }, error: () => vidFail() });
       vidDec.configure({ codec: 'avc1.' + sps, optimizeForLatency: true });
     }
-  }
+    vidNeedKey = false;
+  } else if (vidNeedKey) return;               // no valid reference yet: never decode (and show) a delta on top of nothing
   if (!vidDec || vidDec.state !== 'configured') return;
-  if (vidDec.decodeQueueSize > 6) return;     // behind: skip until the next keyframe resyncs us
+  if (vidDec.decodeQueueSize > 6) { vidResync(); return; }   // behind: drop this and everything until the next keyframe
   try { vidDec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ++vidSeq, data: u })); } catch (_) { vidFail(); }
 }
 function mmSync() {
   if (!open) { mmSubId = 0; return; }
   const id = mmShown() && !document.hidden && selI >= 0 ? D[selI].id : 0;
+  if (vidOk && !vidSent) { ws.send(new Uint8Array([0x14, 1])); vidSent = true; vidNeedKey = true; }
   if (id === mmSubId) return;
-  if (vidOk && !vidSent) { ws.send(new Uint8Array([0x14, 1])); vidSent = true; }
   subV.setUint32(1, id, LE); ws.send(subB); mmSubId = id;
   if (id) armFrameTimer(); else { clearTimeout(frameTimer); frameTimer = 0; }
 }

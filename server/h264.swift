@@ -17,19 +17,20 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var session: VTCompressionSession?
     private var lastBuf: CVPixelBuffer?
     private var forceKey = true
+    private var stopped = false
     private var frameNo: Int64 = 0
     var onStop: (() -> Void)?
     private var kbps = h264Kbps, lastCongest = 0.0, lastRaise = 0.0
 
-    /// Socket backed up: ask for a fresh keyframe and drop the bitrate 30% (floor 600 kbps). Recovers 15% every 2 s after 4 s of calm.
-    func congested() {
-        q.async {
-            let t = CACurrentMediaTime()
-            if t - self.lastCongest > 2 { self.lastCongest = t; self.kbps = max(600, self.kbps * 7 / 10); self.applyRate() }
-            self.forceKey = true; if let b = self.lastBuf { self.encode(b) }
-        }
+    private var timer: DispatchSourceTimer?
+    private var skippedForWindow = 0, lastFrameAt = 0.0
+
+    private func applyRate() {
+        guard let s = session else { return }
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: kbps * 1000 as CFNumber)
+        // Cap bursts: keyframes may not exceed ~1.5x the average rate over one second.
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: [kbps * 1000 / 8 * 3 / 2, 1] as CFArray)
     }
-    private func applyRate() { if let s = session { VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: kbps * 1000 as CFNumber) } }
 
     init(_ id: UInt32) { displayID = id; q = DispatchQueue(label: "touchpad.h264.\(id)", qos: .userInteractive) }
 
@@ -54,44 +55,67 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         set(kVTCompressionPropertyKey_AverageBitRate, h264Kbps * 1000 as CFNumber)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, h264Fps as CFNumber)
-        set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 2 as CFNumber)
+        set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 10 as CFNumber)
         set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         VTCompressionSessionPrepareToEncodeFrames(s)
-        session = s
-        let st = SCStream(filter: SCContentFilter(display: d, excludingWindows: mine), configuration: cfg, delegate: self)
-        try st.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
-        try await st.startCapture()
-        stream = st
+        session = s; applyRate()
+        do {
+            let st = SCStream(filter: SCContentFilter(display: d, excludingWindows: mine), configuration: cfg, delegate: self)
+            try st.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
+            try await st.startCapture()
+            stream = st
+        } catch { VTCompressionSessionInvalidate(s); session = nil; throw error }
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now() + 0.25, repeating: .milliseconds(250))
+        t.setEventHandler { [self] in if let b = lastBuf, CACurrentMediaTime() - lastFrameAt > 0.2 { encode(b, onlyKey: true) } } // static screen: still serve keyframe requests
+        t.resume(); timer = t
     }
 
     func stop() {
         let st = stream; stream = nil
+        timer?.cancel(); timer = nil
         q.async { if let s = self.session { VTCompressionSessionInvalidate(s) }; self.session = nil; self.lastBuf = nil }
         Task { try? await st?.stopCapture() }
     }
 
     /// New subscriber (or a client that fell behind) needs a fresh keyframe; re-encodes the last picture so a still screen works too.
-    func requestKey() { q.async { self.forceKey = true; if let b = self.lastBuf { self.encode(b) } } }
+    func requestKey() { q.async { if let b = self.lastBuf { self.encode(b, onlyKey: true) } } }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { onStop?() }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { stop(); onStop?() }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sb.isValid,
               let atts = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let raw = atts.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
               let pb = CMSampleBufferGetImageBuffer(sb) else { return }
-        lastBuf = pb
+        lastBuf = pb; lastFrameAt = CACurrentMediaTime()
         encode(pb)
     }
 
-    private func encode(_ pb: CVPixelBuffer) {
+    private func encode(_ pb: CVPixelBuffer, onlyKey: Bool = false) {
         guard let s = session else { return }
-        frameNo += 1
         let now = CACurrentMediaTime()
+        // Ask every viewer of this display: keyframe, delta or skip. Skip the frame before encoding when nobody has room.
+        let id = displayID
+        let decision: (key: Bool, any: Bool, windowFull: Bool) = eventQueue.sync {
+            var key = false, delta = false, full = false
+            let subs = conns.values.filter { $0.sub == id && $0.h264 && !$0.closing }
+            let adm = subs.map { ($0, $0.videoAdmit(now)) }
+            for (_, a) in adm { switch a { case .key: key = true; case .delta: delta = true; case .skip: full = true } }
+            if onlyKey && !key { return (false, false, false) }
+            if key || delta { for (c, a) in adm where a == .skip { c.needKey = true } } // they miss this frame: resync them on the next keyframe
+            return (key, key || delta, full)
+        }
+        if decision.windowFull { skippedForWindow += 1 }
         if kbps < h264Kbps, now - lastCongest > 4, now - lastRaise > 2 { lastRaise = now; kbps = min(h264Kbps, kbps * 115 / 100); applyRate() }
+        if decision.windowFull && skippedForWindow > 20 && now - lastCongest > 2 { // sustained: lower the bitrate 30%
+            lastCongest = now; skippedForWindow = 0; kbps = max(600, kbps * 7 / 10); applyRate()
+        }
+        if !decision.any { return }
+        frameNo += 1
+        if decision.key { forceKey = true }
         var props: CFDictionary? = nil
         if forceKey { props = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary; forceKey = false }
-        let id = displayID
         VTCompressionSessionEncodeFrame(s, imageBuffer: pb, presentationTimeStamp: CMTime(value: frameNo, timescale: CMTimeScale(h264Fps)),
                                         duration: .invalid, frameProperties: props, infoFlagsOut: nil) { status, _, sbuf in
             guard status == noErr, let sbuf, let (data, key) = H264Stream.annexB(sbuf) else { return }
@@ -139,26 +163,36 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 final class H264Streams: @unchecked Sendable {
     private let lock = NSLock()
     private var active: [UInt32: H264Stream] = [:], starting = Set<UInt32>(), warned = false
+    private var failures: [UInt32: (n: Int, retryAt: Double)] = [:]
 
     func update(wanted: Set<UInt32>, content: @escaping () async throws -> SCShareableContent) {
         lock.lock(); defer { lock.unlock() }
         for (id, s) in active where !wanted.contains(id) { s.stop(); active[id] = nil }
-        for id in wanted where active[id] == nil && !starting.contains(id) {
+        failures = failures.filter { wanted.contains($0.key) }
+        let now = CACurrentMediaTime()
+        for id in wanted where active[id] == nil && !starting.contains(id) && now >= (failures[id]?.retryAt ?? 0) {
             starting.insert(id)
             Task {
                 let s = H264Stream(id)
+                s.onStop = { [weak self, weak s] in self?.lock.withLock { if self?.active[id] === s { self?.active[id] = nil } } }
                 do {
                     try await s.start(try await content())
-                    s.onStop = { [weak self, weak s] in self?.lock.withLock { if self?.active[id] === s { self?.active[id] = nil } } }
-                    lock.withLock { active[id] = s; starting.remove(id) }
+                    lock.withLock { active[id] = s; starting.remove(id); failures[id] = nil }
                 } catch {
-                    let w = lock.withLock { starting.remove(id); let w = warned; warned = true; return w }
+                    s.stop()
+                    let w = lock.withLock { () -> Bool in
+                        starting.remove(id)
+                        let n = (failures[id]?.n ?? 0) + 1
+                        failures[id] = (n, CACurrentMediaTime() + min(30, Double(1 << min(n, 5)))) // 2, 4, 8, 16, 30 s
+                        let w = warned; warned = true; return w
+                    }
                     if !w { log("H.264 stream unavailable, phones stay on JPEG: \(error.localizedDescription)") }
                 }
             }
         }
     }
-    func congested(_ id: UInt32) { lock.lock(); let s = active[id]; lock.unlock(); s?.congested() }
+    /// Display arrangement or resolution changed: drop every stream; update() restarts them at the new size.
+    func restartAll() { lock.lock(); let all = active; active = [:]; failures = [:]; lock.unlock(); for (_, s) in all { s.stop() } }
     func requestKey(_ id: UInt32) { lock.lock(); let s = active[id]; lock.unlock(); s?.requestKey() }
 }
 let h264Streams = H264Streams()

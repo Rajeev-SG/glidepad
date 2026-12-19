@@ -9,13 +9,25 @@
 // No clicks are sent: a click would land on whatever is under the real Mac cursor.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 const A = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, v) => x.startsWith('--') ? [...a, [x.slice(2), v[i + 1]]] : a, []));
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.resolve(A.bin || path.join(root, 'bin/glidepad-server')), stream = A.stream || 'none', secs = +(A.secs || 10), port = 8801;
 const srv = spawn(bin, [], { env: { ...process.env, PORT: String(port), WEB_DIR: path.join(root, 'web'), ...(A.env ? Object.fromEntries(A.env.split(',').map(s => s.split('='))) : {}) }, stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 1500));
-const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`); ws.binaryType = 'arraybuffer';
+// --link KBPS:MS: same throttling proxy as bench.mjs on the server->client direction (cursor feed and pongs share it with the video)
+let cport = port;
+if (A.link) {
+  const [kbps, lat] = A.link.split(':').map(Number); cport = port + 1;
+  net.createServer(c => {
+    const u = net.connect(port, '127.0.0.1'); c.pipe(u); let free = 0;
+    u.on('data', d => { const now = Date.now(); free = Math.max(free, now) + d.length * 8 / kbps; if (free - now > 250) { u.pause(); setTimeout(() => u.resume(), free - now - 150); }
+      setTimeout(() => { if (!c.destroyed) c.write(d); }, free - now + lat); });
+    u.on('end', () => setTimeout(() => c.end(), Math.max(free - Date.now(), 0) + lat + 20)); c.on('error', () => u.destroy()); u.on('error', () => c.destroy()); c.on('close', () => u.destroy());
+  }).listen(cport, '127.0.0.1');
+}
+const ws = new WebSocket(`ws://127.0.0.1:${cport}/ws`); ws.binaryType = 'arraybuffer';
 await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
 let feed = 0, media = 0, first = null, last = null, rx = 0, display = null;
 const rtts = [], pend = new Map(), feedTimes = [];
@@ -45,7 +57,7 @@ await new Promise(r => setTimeout(r, 500));
 const dur = (performance.now() - t0) / 1000;
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2) : null; };
 const gaps = feedTimes.slice(1).map((t, i) => t - feedTimes[i]);
-console.log(JSON.stringify({ stream, bin: path.basename(path.dirname(path.dirname(bin))) === 'bin' ? 'bin' : path.relative(root, bin), movesSent: n, cursorFeedHz: +(feed / dur).toFixed(1), cursorFeedMinGapMs: gaps.length ? +Math.min(...gaps).toFixed(1) : null,
+console.log(JSON.stringify({ stream, bin: path.basename(path.dirname(path.dirname(bin))) === 'bin' ? 'bin' : path.relative(root, bin), movesSent: n, cursorFeedHz: +(feed / dur).toFixed(1), link: A.link || null, cursorGapMsP50: pct(gaps, .5), cursorGapMsP95: pct(gaps, .95), cursorGapMsMax: gaps.length ? +Math.max(...gaps).toFixed(0) : null, cursorFeedMinGapMs: gaps.length ? +Math.min(...gaps).toFixed(1) : null,
   pingMsP50: pct(rtts, .5), pingMsP95: pct(rtts, .95), pingMsMax: rtts.length ? +Math.max(...rtts).toFixed(1) : null, pingsLost: pend.size, mediaFramesPerSec: +(media / dur).toFixed(1),
   cursorDriftPts: first && last ? +(Math.hypot(last[0] - first[0], last[1] - first[1])).toFixed(2) : null }));
 srv.kill(); process.exit(0);

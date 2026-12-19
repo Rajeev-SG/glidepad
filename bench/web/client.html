@@ -25,7 +25,7 @@ function record(t0,bytes,decMs,v){
   const now=performance.now();R.frames++;R.bytes+=bytes;R.decodeMs.push(decMs);if(last)R.gaps.push(now-last);last=now;
   if(v!==null&&v!==undefined){const l=(((Date.now()+(window.OFFSET||0))&0xffff)-v+65536)&0xffff;if(l<2000)R.latMs.push(l)}
 }
-let dec=null,decCfg=false,pend=new Map(),seq=0,h264in=0;
+let needKey=false,dec=null,decCfg=false,pend=new Map(),seq=0,h264in=0;
 function setupDecoder(sps){
   const hex=n=>n.toString(16).padStart(2,'0');
   dec=new VideoDecoder({output:f=>{const t0=pend.get(f.timestamp);pend.delete(f.timestamp);const dm=performance.now()-t0.t;
@@ -37,7 +37,8 @@ function onH264(d){R.recv=(R.recv||0)+1;
   const u=new Uint8Array(d,6),key=new DataView(d).getUint8(5)===1;
   if(!decCfg){if(!key)return;setupDecoder(u.subarray(4))} // SPS NAL follows first start code
   if(!decCfg||(dec.state!=='configured'))return;
-  if(dec.decodeQueueSize>8)return;
+  if(dec.decodeQueueSize>8){needKey=true;ws.send(new Uint8Array([0x14,1]));return}
+  if(key)needKey=false; else if(needKey)return;
   const ts=++seq;pend.set(ts,{t:performance.now(),b:d.byteLength});
   dec.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:ts,data:u}));
 }
@@ -53,7 +54,7 @@ async function decodeJpeg(bytes,jpeg){
   try{const bmp=await createImageBitmap(new Blob([jpeg],{type:'image/jpeg'}));const dm=performance.now()-t0;
     const v=MODE==='thumb'?readTicker(bmp,bmp.width,bmp.height):null;R.cal=cal;R.lastV=v;R.size=[bmp.width,bmp.height];record(t0,bytes,dm,v);bmp.close()}catch(e){R.err=String(e)}
 }
-const ws=new WebSocket(`ws://${location.host}/ws`);ws.binaryType='arraybuffer';
+const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);ws.binaryType='arraybuffer';
 let started=false,rx=0;setInterval(()=>{if(rx&&ws.readyState===1){ws.send(new Uint8Array([0x15,Math.min(rx,255)]));rx=0}},50);
 ws.onmessage=async e=>{
   const d=e.data,v=new DataView(d),ty=v.getUint8(0);

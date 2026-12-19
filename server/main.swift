@@ -444,10 +444,10 @@ final class Conn {
     var needKey = true // video: skip delta frames until the next keyframe
     var videoPending = 0, jpegPending = 0
     var acks = false, inflight = 0, inflightSizes: [Int] = [], inflightBytes = 0 // phone acknowledges frames (0x15): cap frames in flight so a slow link drops frames instead of queueing seconds of them
-    // Video window: ~0.3 s of the throughput the phone is actually acknowledging (floor 48 KB), so it tracks the link instead of
+    // Video window: ~0.1 s of the throughput the phone is actually acknowledging (floor 20 KB), so it tracks the link instead of
     // queueing seconds of frames. rateBps is an EWMA of acked bytes/s.
     var rateBps = 0.0, ackedSince = 0, rateAt = CACurrentMediaTime()
-    var maxInflightBytes: Int { max(48 * 1024, Int(rateBps * 0.3)) }
+    var maxInflightBytes: Int { max(20 * 1024, Int(rateBps * 0.1)) }
     var lastKeyAsk = 0.0
     var zoom = false   // landscape typing view: magnified region around the cursor
     var zoomAspect: Float = 4
@@ -590,22 +590,24 @@ final class Conn {
         sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.jpegPending -= 1 } })
     }
 
-    /// H.264 frame with backpressure: if the socket backs up, drop deltas and ask for a fresh keyframe. eventQueue only.
+    /// What the encoder should do for this viewer right now. eventQueue only.
+    /// - key: needs a keyframe (never gated on the window, but only one in flight: re-asked when the pipe has drained or after 1 s)
+    /// - delta: has room
+    /// - skip: link is full; the encoder drops the frame BEFORE encoding, so no encoded delta is ever thrown away
+    enum VideoAdmit { case key, delta, skip }
+    func videoAdmit(_ now: Double) -> VideoAdmit {
+        if needKey {
+            if inflightBytes == 0 || now - lastKeyAsk > 1.0 { lastKeyAsk = now; return .key }
+            return .skip
+        }
+        if videoPending >= 8 || (acks && inflightBytes > maxInflightBytes) { return .skip }
+        return .delta
+    }
+
+    /// Send an encoded H.264 frame. Keyframes always go; deltas go unless this viewer is waiting for a keyframe. eventQueue only.
     func sendVideo(_ f: [UInt8], key: Bool) {
-        if needKey && !key {
-            // Waiting for a keyframe: once the pipe has drained, ask for one now rather than at the next periodic one.
-            let t = CACurrentMediaTime()
-            if inflightBytes == 0 && t - lastKeyAsk > 0.15 { lastKeyAsk = t; h264Streams.requestKey(sub) }
-            return
-        }
-        if videoPending >= 4 || (acks && inflightBytes > 0 && inflightBytes + f.count > maxInflightBytes) {
-            // Backed up: drop, resync on the next keyframe, and tell the encoder to lower its bitrate (rate-limited).
-            let t = CACurrentMediaTime()
-            if t - lastKeyAsk > 1.0 { lastKeyAsk = t; h264Streams.congested(sub) }
-            needKey = true
-            return
-        }
-        if key { needKey = false }
+        if key { needKey = false } else if needKey { return }
+        if !key && videoPending >= 16 { needKey = true; return } // safety net: socket stuck, resync on the next keyframe
         videoPending += 1; if acks { inflight += 1; inflightSizes.append(f.count); inflightBytes += f.count }
         sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.videoPending -= 1 } })
     }
@@ -694,7 +696,7 @@ final class Conn {
         case 0x09 where m.count >= 5: sendFrame(0x2, Array(m[0..<5]))
         case 0x0B where m.count >= 2: postMediaKey(m[1])
         case 0x11 where m.count >= 5:
-            sub = u32(1); needKey = true
+            sub = u32(1); needKey = true; lastKeyAsk = 0
             if sub != 0 { screens.forceNext(sub); lastCursorSent = .zero; if h264 { h264Streams.requestKey(sub) } }
         case 0x15 where m.count >= 2:
             acks = true
@@ -702,7 +704,7 @@ final class Conn {
             let t = CACurrentMediaTime()
             if t - rateAt >= 0.25 { rateBps = rateBps * 0.6 + Double(ackedSince) / (t - rateAt) * 0.4; ackedSince = 0; rateAt = t }
         case 0x14 where m.count >= 2:
-            h264 = m[1] == 1; needKey = true
+            h264 = m[1] == 1; needKey = true; lastKeyAsk = 0
             if h264 && sub != 0 { h264Streams.requestKey(sub) }
         case 0x12 where m.count >= 2:
             zoom = m[1] == 1
@@ -750,6 +752,7 @@ func refreshDisplayList() {
         for c in conns.values where c.isWS && !c.closing { c.sendFrame(0x2, f) }
     }
     screens.invalidate()
+    h264Streams.restartAll()
 }
 
 /// Cursor feed for subscribed minimaps, ~30 Hz, only when it moved.

@@ -53,8 +53,9 @@ const q = new URLSearchParams({ mode, secs: String(secs), codec, aspect: A.aspec
 // --android SERIAL: run the same client page in Chrome on a real Android device over adb (USB reverse tunnel, no settings changed).
 const dev = A.android, adb = (...a) => execFileSync('adb', ['-s', dev, ...a]).toString();
 if (dev) {
-  adb('reverse', `tcp:${cliPort}`, `tcp:${cliPort}`); adb('forward', `tcp:${cport}`, 'localabstract:chrome_devtools_remote');
-  adb('shell', `am start -a android.intent.action.VIEW -d 'http://localhost:${cliPort}/client.html?${q}' -p com.android.chrome`);
+  if (!A.url) adb('reverse', `tcp:${cliPort}`, `tcp:${cliPort}`); adb('forward', `tcp:${cport}`, 'localabstract:chrome_devtools_remote');
+  // --url https://host:port : load the page from the real tailnet (tailscale serve) instead of the USB tunnel
+  adb('shell', `am start -a android.intent.action.VIEW -d '${A.url ? A.url.replace(/\/$/, '') : `http://localhost:${cliPort}`}/client.html?${q}' -p com.android.chrome`);
 } else run(CHROME, ['--headless=new', `--remote-debugging-port=${cport}`, `--user-data-dir=${tmp}/client`, '--no-first-run', 'about:blank']);
 let wsurl, pageId;
 for (let i = 0; i < 60 && !wsurl; i++) {
@@ -88,5 +89,5 @@ const out = {
 console.log(JSON.stringify(out));
 if (A.json) writeFileSync(A.json, JSON.stringify(out, null, 2));
 if (!out.frames && !R.frames) console.error(slog.slice(-500));
-if (dev) { try { await fetch(`http://127.0.0.1:${cport}/json/close/${pageId}`); adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); adb('reverse', '--remove', `tcp:${cliPort}`); adb('forward', '--remove', `tcp:${cport}`); } catch {} }
+if (dev) { try { await fetch(`http://127.0.0.1:${cport}/json/close/${pageId}`); adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); if (!A.url) adb('reverse', '--remove', `tcp:${cliPort}`); adb('forward', '--remove', `tcp:${cport}`); } catch {} }
 stopAll(); process.exit(0);
