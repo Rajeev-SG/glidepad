@@ -1,7 +1,7 @@
 """Glidepad voice agent sidecar.
 
 Spawned on demand by the Glidepad server (opt-in). Speaks newline-delimited JSON on stdio:
-  stdin  <- {"cmd": say|answer|pause|resume|stop, ...}   from the phone, via the server
+  stdin  <- {"cmd": say|answer|pause|resume|stop|ping, ...}   from the phone, via the server
          <- {"ack": id, "ok": bool, ...}                  replies to the actions below
   stdout -> {"ev": ...}                                    events for the phone
          -> {"op": ..., "id": n, ...}                      actions the server performs on the Mac
@@ -212,7 +212,7 @@ SAFE_MODULES = {"time"}  # only the interruptible stand-in; no real modules are 
 FORBIDDEN_NAMES = {"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr", "delattr", "input", "breakpoint"}
 # Model code only gets these builtins (an allow-list: anything not named here, e.g. __loader__, is simply absent).
 SAFE_BUILTINS = {"abs", "all", "any", "bool", "chr", "dict", "divmod", "enumerate", "filter", "float", "int", "isinstance",
-                 "len", "list", "map", "max", "min", "ord", "pow", "print", "range", "repr", "reversed", "round", "set",
+                 "len", "list", "map", "max", "min", "ord", "print", "range", "repr", "reversed", "round", "set",
                  "sorted", "str", "sum", "tuple", "zip", "Exception", "ValueError", "RuntimeError", "KeyError", "IndexError",
                  "TypeError", "StopIteration"}
 # Attributes that reach frames, code objects or globals without an underscore, plus str.format's attribute traversal.
@@ -515,6 +515,8 @@ class Agent:
             if self.paused:
                 self.paused = False
                 self.jobs.put_nowait(("continue", "The user briefly took over the mouse and has handed control back. Look at the screen again before acting."))
+        elif c == "ping":   # liveness: the server kills the sidecar if this goes unanswered (e.g. model code holding the GIL)
+            out({"ev": "pong"})
         elif c == "stop":
             self.paused = False
             self.stop_current()

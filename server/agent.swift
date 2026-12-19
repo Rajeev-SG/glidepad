@@ -117,12 +117,36 @@ final class AgentHost {
             return false
         }
         proc = p; stdin = inp.fileHandleForWriting
+        watchLiveness()
         log("agent sidecar started (pid \(p.processIdentifier))")
         return true
     }
 
     private func stopSidecar() {
         proc?.terminate()
+    }
+
+    // Liveness. Python can't preempt model code stuck inside one long C call (it holds the GIL), so the sidecar
+    // can't enforce Stop or its step limit on its own. While it works, and right after a stop or takeover, ping it;
+    // if it can't answer within a few seconds, kill it. The next request starts a fresh one.
+    private var lastPong = Date(), pingTimer: DispatchSourceTimer?
+    private func probe(within seconds: Double) {
+        guard let p = proc, p.isRunning else { return }
+        let sent = Date()
+        toChild(["cmd": "ping"])
+        eventQueue.asyncAfter(deadline: .now() + seconds) { [self] in
+            guard let q = proc, q === p, q.isRunning, lastPong < sent else { return }
+            log("agent sidecar unresponsive for \(Int(seconds))s; killing pid \(q.processIdentifier)")
+            kill(q.processIdentifier, SIGKILL)
+            broadcast(["ev": "error", "msg": "The agent got stuck and was stopped."])
+        }
+    }
+    private func watchLiveness() {
+        guard pingTimer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: eventQueue)
+        t.schedule(deadline: .now() + 10, repeating: 10)
+        t.setEventHandler { [self] in if busy || paused { probe(within: 8) } }
+        t.resume(); pingTimer = t
     }
 
     private func onData(_ d: Data) {
@@ -137,6 +161,7 @@ final class AgentHost {
     private func fromChild(_ m: [String: Any]) {
         if let op = m["op"] as? String, let id = m["id"] as? Int { perform(op, id, m); return }
         guard let ev = m["ev"] as? String else { return }
+        if ev == "pong" { lastPong = Date(); return }
         if ev == "state", let s = m["state"] as? String {
             busy = ["looking", "thinking", "checking", "acting", "gate"].contains(s)
             if s == "paused" { paused = true } else if s == "idle" || s == "off" { paused = false }
@@ -164,7 +189,7 @@ final class AgentHost {
         case "answer": toChild(["cmd": "answer", "yes": (m["yes"] as? Bool) ?? false])
         case "pause": if busy { paused = true; toChild(["cmd": "pause"]) }
         case "resume": if paused { paused = false; toChild(["cmd": "resume"]) }
-        case "stop": paused = false; toChild(["cmd": "stop"])
+        case "stop": paused = false; toChild(["cmd": "stop"]); probe(within: 4)
         default: break
         }
     }
@@ -174,6 +199,7 @@ final class AgentHost {
         guard busy, !paused else { return }
         paused = true
         toChild(["cmd": "pause"])
+        probe(within: 4)
         broadcast(["ev": "state", "state": "paused", "why": "touch"])
     }
 
