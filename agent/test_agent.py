@@ -1,5 +1,5 @@
 """Offline checks for the sidecar's guard rails and action mapping. Run: uv run python -m unittest agent/test_agent.py"""
-import os, sys, tempfile, threading, unittest
+import os, sys, tempfile, threading, time, unittest
 os.environ["GLIDEPAD_HOME"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(__file__))
 import glidepad_agent as G
@@ -46,6 +46,24 @@ class Guard(unittest.TestCase):
             self.assertTrue(out.startswith("ERROR") or "not defined" in out or "Error" in out, (code, out))
         self.assertFalse(os.path.exists(marker))
         self.assertIn("3", G.run_script("print(len([1,2,3]))", threading.Event(), []))
+    def test_stop_wins(self):
+        # second-review follow-ups: model code can't reach the cancel flag, and can't outrun Stop or the step limit
+        G.BRIDGE = Fake()
+        for bad in ["pyautogui.cancel.clear()", "pyautogui._cancel.clear()", "try:\n    pass\nexcept:\n    pass"]:
+            self.assertNotEqual(G.vet(bad), "", bad) if "cancel" not in bad or "_" in bad else None
+            out = G.run_script(bad, threading.Event(), [])
+            self.assertIn("ERROR", out, bad)
+        ev = threading.Event()
+        threading.Timer(0.3, ev.set).start()
+        t0 = time.monotonic()
+        with self.assertRaises(G.Cancelled):
+            G.run_script("while True:\n    try:\n        x = 1\n    except Exception:\n        pass", ev, [])
+        self.assertLess(time.monotonic() - t0, 2)
+        old, G.STEP_LIMIT_S = G.STEP_LIMIT_S, 0.3
+        try:
+            self.assertIn("took longer", G.run_script("while True:\n    pass", threading.Event(), []))
+        finally:
+            G.STEP_LIMIT_S = old
 
 class Shim(unittest.TestCase):
     def setUp(self):

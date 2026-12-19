@@ -27,6 +27,7 @@ MODEL = "qwen/qwen3.8-27b"          # the only OpenRouter model this sidecar wil
 OR_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_STEPS = int(os.environ.get("GLIDEPAD_AGENT_MAX_STEPS", "20"))
 BUDGET = float(os.environ.get("GLIDEPAD_AGENT_BUDGET_USD", "4.0"))
+STEP_LIMIT_S = float(os.environ.get("GLIDEPAD_AGENT_STEP_S", "60"))
 GHOST_DWELL = float(os.environ.get("GLIDEPAD_AGENT_GHOST_S", "0.5"))
 STATE_DIR = pathlib.Path(os.environ.get("GLIDEPAD_HOME", "~/.glidepad")).expanduser()
 SPEND_FILE = STATE_DIR / "agent-spend.json"
@@ -113,6 +114,9 @@ KEYS = {**{c: k for c, k in zip("asdfhgzxcvb", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11
 MODS = {"command": 1, "cmd": 1, "win": 1, "winleft": 1, "winright": 1, "shift": 2, "shiftleft": 2, "shiftright": 2,
         "option": 4, "alt": 4, "altleft": 4, "altright": 4, "control": 8, "ctrl": 8, "ctrlleft": 8, "ctrlright": 8}
 
+class StepStop(BaseException):
+    """Raised between lines of model code; BaseException so `except Exception` in that code can't swallow it."""
+
 class Terminate(Exception):
     def __init__(self, status, answer):
         self.status, self.answer = status, answer
@@ -122,27 +126,27 @@ class Shim:
     FAILSAFE = False
     PAUSE = 0.0
     def __init__(self, cancel, summary):
-        self.cancel, self.summary, self.held = cancel, summary, 0
+        self._cancel, self._summary, self._held = cancel, summary, 0
     def _c(self, op, **kw):
-        return BRIDGE.call(self.cancel, op, **kw)
+        return BRIDGE.call(self._cancel, op, **kw)
     def _pt(self, x, y):
         if x is None or y is None:
             return None
         return float(x), float(y)
     def _ghost(self, x, y, what):
-        self.summary.append(what)
+        self._summary.append(what)
         self._c("ghost", nx=x, ny=y, label=what)
         self.sleep(GHOST_DWELL)
     def sleep(self, s):
         end = time.time() + float(s)
         while time.time() < end:
-            if self.cancel.is_set():
+            if self._cancel.is_set():
                 raise Cancelled()
             time.sleep(min(0.05, max(0.0, end - time.time())))
     def _click(self, x, y, button, count, name):
         p = self._pt(x, y)
         if p is None:
-            self.summary.append(name)
+            self._summary.append(name)
             self._c("click", button=button, count=count)
         else:
             self._ghost(p[0], p[1], name)
@@ -167,11 +171,11 @@ class Shim:
     def scroll(self, clicks, x=None, y=None, **_):
         if x is not None and y is not None:
             self._c("move", nx=float(x), ny=float(y))
-        self.summary.append("scroll")
+        self._summary.append("scroll")
         self._c("scroll", clicks=int(clicks))
     def hscroll(self, clicks, **_): pass
     def write(self, message, interval=0.0, **_):
-        self.summary.append("type")
+        self._summary.append("type")
         self._c("text", s=str(message))
     typewrite = write
     def _key(self, name, mods):
@@ -187,17 +191,17 @@ class Shim:
     def press(self, keys, presses=1, interval=0.0, **_):
         for _i in range(int(presses)):
             for k in ([keys] if isinstance(keys, str) else list(keys)):
-                self.summary.append("press " + str(k))
-                self._key(k, self.held)
+                self._summary.append("press " + str(k))
+                self._key(k, self._held)
     def hotkey(self, *keys, **_):
         keys = [k for kk in keys for k in ([kk] if isinstance(kk, str) else kk)]
         mods = 0
         for k in keys[:-1]:
             mods |= MODS.get(str(k).lower(), 0)
-        self.summary.append("hotkey " + "+".join(map(str, keys)))
-        self._key(keys[-1], mods | self.held)
-    def keyDown(self, k, **_): self.held |= MODS.get(str(k).lower(), 0)
-    def keyUp(self, k, **_): self.held &= ~MODS.get(str(k).lower(), 0)
+        self._summary.append("hotkey " + "+".join(map(str, keys)))
+        self._key(keys[-1], mods | self._held)
+    def keyDown(self, k, **_): self._held |= MODS.get(str(k).lower(), 0)
+    def keyUp(self, k, **_): self._held &= ~MODS.get(str(k).lower(), 0)
     def size(self): return (1000, 1000)
     def position(self):
         r = self._c("pos"); return (r["nx"], r["ny"])
@@ -239,7 +243,10 @@ def vet(code):
         elif isinstance(n, ast.Attribute): names = [n.attr]
         elif isinstance(n, ast.keyword): names = [n.arg or ""]
         elif isinstance(n, ast.alias): names = [n.name, n.asname or ""]
-        elif isinstance(n, ast.ExceptHandler): names = [n.name or ""]
+        elif isinstance(n, ast.ExceptHandler):
+            if n.type is None:
+                return "not allowed in this environment: bare except"
+            names = [n.name or ""]
         for x in names:
             if x.startswith("_") or x in FORBIDDEN_NAMES or x in FORBIDDEN_ATTRS:
                 return f"not allowed in this environment: {x}"
@@ -278,9 +285,28 @@ def run_script(code, cancel, summary):
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-            exec(compile(code, "<step>", "exec"), g)
+            # Stop / touch-takeover and a per-step time limit must win even over a busy loop in model code:
+            # trace the step's own frames and raise Cancelled between lines once cancelled or out of time.
+            deadline = time.monotonic() + STEP_LIMIT_S
+            def tracer(frame, event, arg):
+                if frame.f_code.co_filename != "<step>":
+                    return None
+                def local(frame, event, arg):
+                    if cancel.is_set() or time.monotonic() > deadline:
+                        raise StepStop()
+                    return local
+                return local
+            sys.settrace(tracer)
+            try:
+                exec(compile(code, "<step>", "exec"), g)
+            finally:
+                sys.settrace(None)
     except (Cancelled, Terminate):
         raise
+    except StepStop:
+        if cancel.is_set():
+            raise Cancelled()
+        return (buf.getvalue() + f"\nERROR: step took longer than {STEP_LIMIT_S:.0f}s and was stopped")[-2000:]
     except Exception as e:
         return (buf.getvalue() + f"\nERROR: {type(e).__name__}: {e}")[-2000:]
     return buf.getvalue()[-2000:]
