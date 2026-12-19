@@ -215,21 +215,36 @@ SAFE_BUILTINS = {"abs", "all", "any", "bool", "chr", "dict", "divmod", "enumerat
 FORBIDDEN_ATTRS = {"gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code", "f_globals", "f_locals", "f_back",
                    "f_builtins", "f_code", "tb_frame", "tb_next", "format", "format_map", "mro"}
 
+# Only these syntax nodes may appear in model code (an allow-list: match statements, from-imports, function and
+# class definitions, lambdas, with, global, yield, await... are all rejected because they are absent).
+SAFE_NODES = (ast.Module, ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Call, ast.keyword, ast.Name, ast.Load,
+              ast.Store, ast.Constant, ast.Attribute, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
+              ast.If, ast.For, ast.While, ast.Break, ast.Continue, ast.Pass, ast.List, ast.Tuple, ast.Dict, ast.Set,
+              ast.Subscript, ast.Slice, ast.JoinedStr, ast.FormattedValue, ast.Import, ast.alias, ast.Try,
+              ast.ExceptHandler, ast.ListComp, ast.comprehension, ast.Starred,
+              ast.operator, ast.unaryop, ast.boolop, ast.cmpop)
+
 def vet(code):
-    """Reject anything that isn't plain GUI scripting. A guard rail, not a sandbox."""
-    for n in ast.walk(ast.parse(code)):
-        if isinstance(n, ast.Import):
-            bad = [a.name for a in n.names if a.name.split(".")[0] not in SAFE_MODULES | {"pyautogui"}]
-        elif isinstance(n, ast.ImportFrom):
-            bad = [] if (n.module or "").split(".")[0] in SAFE_MODULES | {"pyautogui"} else [n.module]
-        elif isinstance(n, ast.Attribute) and (n.attr.startswith("_") or n.attr in FORBIDDEN_ATTRS):
-            bad = [n.attr]
-        elif isinstance(n, ast.Name) and (n.id in FORBIDDEN_NAMES or n.id.startswith("_")):
-            bad = [n.id]
-        else:
-            bad = []
-        if bad:
-            return f"not allowed in this environment: {', '.join(bad)}"
+    """Reject anything that isn't plain GUI scripting: allow-listed syntax only, no underscore identifiers
+    anywhere, no attributes that reach frames or globals, imports limited to the stand-ins."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return f"syntax error: {e.msg}"
+    for n in ast.walk(tree):
+        if not isinstance(n, SAFE_NODES):
+            return f"not allowed in this environment: {type(n).__name__}"
+        names = []
+        if isinstance(n, ast.Name): names = [n.id]
+        elif isinstance(n, ast.Attribute): names = [n.attr]
+        elif isinstance(n, ast.keyword): names = [n.arg or ""]
+        elif isinstance(n, ast.alias): names = [n.name, n.asname or ""]
+        elif isinstance(n, ast.ExceptHandler): names = [n.name or ""]
+        for x in names:
+            if x.startswith("_") or x in FORBIDDEN_NAMES or x in FORBIDDEN_ATTRS:
+                return f"not allowed in this environment: {x}"
+        if isinstance(n, ast.alias) and n.name.split(".")[0] not in SAFE_MODULES | {"pyautogui"}:
+            return f"not allowed in this environment: {n.name}"
     return ""
 
 def run_script(code, cancel, summary):

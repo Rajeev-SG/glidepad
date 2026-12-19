@@ -31,7 +31,11 @@ class Guard(unittest.TestCase):
     def test_no_escape(self):
         # second-review finding: builtins like __loader__ reached real modules; also frame-walking without underscores
         for bad in ["__loader__.load_module('posix').system('true')", "__builtins__", "_x = 1",
-                    "g = (i for i in [1])\ng.gi_frame.f_back.f_globals", "'{0.gi_frame}'.format(g)", "str.mro()"]:
+                    "g = (i for i in [1])\ng.gi_frame.f_back.f_globals", "'{0.gi_frame}'.format(g)", "str.mro()",
+                    "from time import __class__ as ty", "from time import sleep",
+                    "match str:\n    case ty(__base__=o): pass", "match x:\n    case y(mro=m): pass",
+                    "def f(): pass", "lambda: 1", "with x: pass", "class A: pass", "import time as _t",
+                    "try:\n    pass\nexcept Exception as _e:\n    pass", "f(_x=1)", "(y := 1)"]:
             self.assertNotEqual(G.vet(bad), "", bad)
         marker = os.path.join(tempfile.mkdtemp(), "pwned")
         G.BRIDGE = Fake()
