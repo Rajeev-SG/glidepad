@@ -177,6 +177,7 @@ Then remove `glidepad-server` from the Accessibility and Screen Recording lists.
 ## Security
 
 - **Tailnet only.** The server listens on all interfaces but immediately drops any connection that isn't from loopback (`127.0.0.0/8`, `::1`) or Tailscale's ranges (`100.64.0.0/10` CGNAT and `fd7a:115c:a1e0::/48`, including IPv4-mapped forms).
+- **No drive-by control from web pages.** The WebSocket only accepts a browser connection whose `Origin` matches the server's own host, so a website open on your Mac (or a phone) can't connect to `127.0.0.1` and inject input. Requests whose `Host` isn't loopback, a Tailscale IP or a `*.ts.net` name get `403`, which blocks DNS-rebinding. Add other names with `ALLOWED_HOSTS=name1,name2` in `local.env`.
 - **No authentication of its own.** Anyone who can reach it can move your mouse and type on your Mac. Your tailnet is the boundary: use Tailscale ACLs if you share your tailnet with other people.
 - **Never expose it publicly.** Don't use `tailscale funnel`, port forwarding or a reverse proxy to the internet. `tailscale serve`, which `install.sh` uses, is visible to your tailnet only.
 - The static file server serves only the `web/` folder (no `..`, no symlink escapes), and WebSocket messages are capped at 1 MiB.

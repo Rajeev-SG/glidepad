@@ -20,6 +20,29 @@ func log(_ s: String) { print("[touchpad] \(s)") }
 
 let env = ProcessInfo.processInfo.environment
 let port = UInt16(env["PORT"] ?? "") ?? 8787
+let extraHosts = Set((env["ALLOWED_HOSTS"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+
+/// Hostname part of a Host header ("name:port", "[v6]:port").
+func hostName(_ h: String) -> String {
+    let h = h.lowercased()
+    if h.hasPrefix("["), let e = h.firstIndex(of: "]") { return String(h[h.index(after: h.startIndex)..<e]) }
+    if let c = h.lastIndex(of: ":"), h.firstIndex(of: ":") == c { return String(h[..<c]) }
+    return h
+}
+func hostAllowed(_ h: String) -> Bool {
+    let n = hostName(h)
+    if ["localhost", "127.0.0.1", "::1"].contains(n) || n.hasSuffix(".ts.net") || extraHosts.contains(n) { return true }
+    let o = n.split(separator: ".").compactMap { UInt8($0) }          // Tailscale CGNAT 100.64.0.0/10
+    if o.count == 4, n.split(separator: ".").count == 4, o[0] == 100, (64...127).contains(o[1]) { return true }
+    return n.hasPrefix("fd7a:115c:a1e0:")                              // Tailscale IPv6
+}
+/// "https://host:port" -> "host:port" (default ports dropped, matching what browsers put in Host).
+func originHost(_ o: String) -> String {
+    guard let u = URLComponents(string: o.lowercased()), let h = u.host else { return "" }
+    let hb = h.contains(":") ? "[\(h)]" : h
+    if let p = u.port, !((u.scheme == "https" && p == 443) || (u.scheme == "http" && p == 80)) { return "\(hb):\(p)" }
+    return hb
+}
 let webDir: URL = {
     if let w = env["WEB_DIR"], !w.isEmpty { return URL(fileURLWithPath: w).standardizedFileURL.resolvingSymlinksInPath() }
     let exe = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
@@ -483,7 +506,12 @@ final class Conn {
         var target = String(reqLine[1])
         if let q = target.firstIndex(where: { $0 == "?" || $0 == "#" }) { target = String(target[..<q]) }
 
+        // DNS-rebinding guard: only answer for loopback, Tailscale names/IPs, or hosts listed in ALLOWED_HOSTS.
+        guard let host = headers["host"], hostAllowed(host) else { respond(403, "Forbidden"); return }
+
         if method == "GET" && target == "/ws" && (headers["upgrade"]?.lowercased() == "websocket") {
+            // Cross-site WebSocket hijacking guard: a browser page may only connect from this server's own origin.
+            if let origin = headers["origin"], originHost(origin) != host.lowercased() { respond(403, "Forbidden"); return }
             guard let key = headers["sec-websocket-key"] else { respond(400, "Bad Request"); return }
             let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
             let resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"

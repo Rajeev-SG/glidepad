@@ -402,8 +402,6 @@ const dot = $('dot'), rttEl = $('rtt');
 const DELAYS = [60, 250, 500, 1000, 2000, 3000, 5000];
 let retry = 0, rTimer = 0, pingId = 0, pingAt = 0, lastPong = 0;
 function wsUrl() {
-  const q = new URLSearchParams(location.search).get('ws');
-  if (q) return q;
   const u = new URL(location.pathname.replace(/\/?$/, '/') + 'ws', location.href); u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; return u.href;
 }
 function setDot(c) { dot.className = c; }
