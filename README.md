@@ -282,11 +282,10 @@ The settings sheet also shows the connection state and the WebSocket URL. Settin
 
 ## Voice agent (opt-in, experimental)
 
-Hold the mic on the phone page, say what you want ("open Safari and search for weather in London"), and an agent does it on the Mac one step at a time while you watch the live minimap. It is **off by default**: nothing runs and the mic never appears until you switch it on.
+Hold the mic on the phone page, say what you want ("open Safari and search for weather in London"), and an agent does it on the Mac one step at a time while you watch the live minimap. It is **off by default** and toggleable per phone: once OpenGCUA is fetched on the Mac, a **Voice agent (computer use)** switch appears in the phone's settings. Nothing runs and the mic never appears until you turn it on; turning it off stops any running task and brings back the normal touchpad layout.
 
 ```sh
 ./agent/fetch-opengcua.sh          # OpenGCUA (Tongyi-MAI, Apache-2.0), pinned
-touch ~/.glidepad/agent-enabled    # or GLIDEPAD_AGENT=1 in the server's environment
 export OPENROUTER_API_KEY=...      # or keep it in ~/.config/claude-openrouter/env.sh
 ```
 

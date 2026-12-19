@@ -1,4 +1,5 @@
-// Opt-in voice agent host. Off unless GLIDEPAD_AGENT=1 or ~/.glidepad/agent-enabled exists.
+// Voice agent host. Available once OpenGCUA is fetched (agent/fetch-opengcua.sh); each phone switches it on
+// in its settings (off by default). GLIDEPAD_AGENT=0 hides it entirely.
 // Spawns agent/glidepad_agent.py on demand, carries its JSON-lines protocol, and performs its actions
 // with the same injector the touchpad uses. Everything here runs on eventQueue.
 
@@ -56,8 +57,13 @@ final class AgentHost {
     private var idleStop: DispatchWorkItem?
     private let shotPath = NSTemporaryDirectory() + "glidepad-agent-shot.jpg"
 
+    /// Installed and not vetoed: the phone shows its "Voice agent" switch only then. Nothing runs until a phone
+    /// with the switch on sends a request.
     var enabled: Bool {
-        env["GLIDEPAD_AGENT"] == "1" || FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.glidepad/agent-enabled")
+        if env["GLIDEPAD_AGENT"] == "0" { return false }
+        let gcua = (env["OPENGCUA_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.glidepad/OpenGCUA")
+        let fm = FileManager.default
+        return fm.fileExists(atPath: gcua) && fm.fileExists(atPath: agentDir + "/glidepad_agent.py")
     }
     private var agentDir: String {
         if let d = env["AGENT_DIR"], !d.isEmpty { return d }
@@ -146,7 +152,7 @@ final class AgentHost {
 
     /// Phone -> agent. `a`: say | answer | pause | resume | stop.
     func fromPhone(_ m: [String: Any]) {
-        guard enabled else { broadcast(["ev": "error", "msg": "Agent mode is off on this Mac"]); return }
+        guard enabled else { broadcast(["ev": "error", "msg": "Voice agent isn't installed on this Mac (run agent/fetch-opengcua.sh)"]); return }
         guard let a = m["a"] as? String else { return }
         switch a {
         case "say":

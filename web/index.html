@@ -396,7 +396,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
   <label class="tg"><span>Always show play/seek bar</span><input type="checkbox" id="t_mediaAlways"></label>
   <label class="tg"><span>Glow effects</span><input type="checkbox" id="t_fx"></label>
   <label class="tg"><span>Show minimap</span><input type="checkbox" id="t_minimap"></label>
-  <label class="tg" id="tgAgent" style="display:none"><span>Voice agent</span><input type="checkbox" id="t_agent"></label>
+  <label class="tg" id="tgAgent" style="display:none"><span>Voice agent (computer use)</span><input type="checkbox" id="t_agent"></label>
   <label class="tg"><span>Left-handed (landscape)</span><input type="checkbox" id="t_lefty"></label>
   <div id="meta"></div>
 </div>
@@ -410,7 +410,7 @@ const now = () => performance.now();
 
 /* ---------------- settings ---------------- */
 const KEY_SETTINGS = 'touchpad.settings.v1';
-const DEF = { sens: 1.5, accel: 1.1, scroll: 1.8, natural: true, tap: true, haptics: true, mediaAlways: true, fx: true, minimap: true, agent: true, mmCollapsed: false, lefty: false, pointMode: false };
+const DEF = { sens: 1.5, accel: 1.1, scroll: 1.8, natural: true, tap: true, haptics: true, mediaAlways: true, fx: true, minimap: true, agent: false, mmCollapsed: false, lefty: false, pointMode: false };
 const S = Object.assign({}, DEF);
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY_SETTINGS) || '{}')); } catch (_) {}
 // Reduced motion: effects default off unless the user has switched them on themselves.
@@ -1763,7 +1763,7 @@ $('agSend').addEventListener('click', typedSend);
 ag.txt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); typedSend(); } else if (e.key === 'Escape') compose(false); });
 $('ag').addEventListener('touchmove', e => { if (!e.target.closest('#agLog')) e.preventDefault(); }, { passive: false });
 $('t_agent').checked = S.agent;
-$('t_agent').addEventListener('change', e => { S.agent = e.target.checked; save(); agShow(); });
+$('t_agent').addEventListener('change', e => { S.agent = e.target.checked; save(); if (!S.agent) agSend({ a: 'stop' }); agShow(); });
 
 R.classList.toggle('lefty', !!S.lefty);
 renderSeg();
