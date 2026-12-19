@@ -54,39 +54,56 @@ Everything below uses the Mac headless-Chrome client; no Android device was used
 
 | Path | Link | Shown fps | KB/s | Glass-to-glass p50 / p95 ms | Stalls >150 ms / >300 ms | Server CPU |
 |---|---|---|---|---|---|---|
-| Baseline JPEG (3 fps settings) | clean | 3.3 | 622 | 41 / 49 | 48 / 25 (it is a 3 fps feed) | 1.9% |
-| Tuned JPEG | clean | 26.2 | 3371 | 30 / 66 | 0 / 0 | 8.4% |
-| H.264 | clean | 54.1 | 589 | 40 / 45 | 3 / 0 | 3.1% |
-| Baseline JPEG | 8 Mbps, 40 ms | 3.3 | 614 | 280 / 290 | 48 / 23 | 1.8% |
-| Tuned JPEG | 8 Mbps, 40 ms | 7.4 | 964 | 932 / 1010 | 4 / 0 | 8.3% |
-| H.264 | 8 Mbps, 40 ms | 53.9 | 586 | 83 / 154 | 2 / 0 | 3.1% |
-| Baseline JPEG | 3 Mbps, 80 ms | 1.8 | 339 | 1862 / 1992 | 26 / 26 | 2.0% |
-| Tuned JPEG | 3 Mbps, 80 ms | 2.7 | 356 | 1231 / 1896 | 40 / 40 | 8.5% |
-| H.264 | 3 Mbps, 80 ms | 7-8 or ~50, depending on the run (one run in the matrix delivered nothing) | 190-310 | 280-480 p95 (when running) | many | 3% |
+| Baseline JPEG (3 fps settings) | clean | 3.3 | 618 | 31 / 35 | 49 / 19 (a 3 fps feed) | 1.6% |
+| Tuned JPEG | clean | 27.3 | 3559 | 44 / 72 | 0 / 0 | 8.2% |
+| H.264 | clean | 54.8 | 671 | 31 / 36 | 0 / 0 | 3.1% |
+| Baseline JPEG | 8 Mbps, 40 ms | 3.3 | 627 | 282 / 290 | 49 / 16 | 1.8% |
+| Tuned JPEG | 8 Mbps, 40 ms | 7.3 | 957 | 932 / 1019 | 5 / 0 | 8.3% |
+| H.264 | 8 Mbps, 40 ms | 54.1 | 580 | 82 / 87 | 0 / 0 | 3.0% |
+| Baseline JPEG | 3 Mbps, 80 ms | 1.9 | 351 | 1860 / 1989 | 27 / 27 | 1.9% |
+| Tuned JPEG | 3 Mbps, 80 ms | 2.7 | 357 | 1270 / 1936 | 40 / 40 | 8.6% |
+| H.264 | 3 Mbps, 80 ms | 48-51 (5 repeat runs: 50.7, 48.3, 50.1, 50.9, 50.8) | 334-344 | 171-181 / 431-465 | 0 / 0 | 3.2% |
 
-Reading it: at 8 Mbps the tuned JPEG feed cannot keep up (7 fps, ~1 s old) while H.264 is unaffected. At 3 Mbps (below H.264's ~5 Mbps appetite) nothing is good; H.264 degrades to a few fps with sub-second latency and no multi-second freezes, but it is **not stable there**: repeated runs landed at 7-8 fps in two cases, ~50 fps in a third, and one matrix run delivered no frames at all. I did not find the cause of the zero-frame run. Treat 3 Mbps H.264 as unresolved.
+Reading it: at 8 Mbps the tuned JPEG feed cannot keep up (7 fps, ~1 s old) while H.264 is unaffected. At 3 Mbps H.264 adapts its bitrate to the link (about 2.7 Mbps on the wire) and holds ~50 fps with no stalls over 150 ms and p50 latency under 200 ms; JPEG falls to 2.7 fps. The 3 Mbps H.264 row was the unstable one in the first version (7-8 fps in some runs, no frames in one): the cause was found in review and fixed, below.
 
-What the server now does on a slow link (added in this follow-up, after a first version let frames queue for seconds): the phone acks frames (`0x15`), the Mac caps frames in flight (JPEG: 2; video: about 0.3 s of the acknowledged rate, floor 48 KB), drops the rest, asks for a fresh keyframe and lowers the encoder bitrate 30% per 2 s (floor 600 kbps), recovering 15% per 2 s after 4 s of calm. JPEG drops force the next capture even if the screen then stops changing.
+What the server does on a slow link. The phone acks frames (`0x15`). Per viewer, the encoder asks before encoding each frame: keyframe, delta or skip. A viewer that has no room is skipped **before encoding**, so no encoded delta is ever thrown away (dropping encoded deltas was what forced a keyframe and starved the stream). A keyframe is never gated on the ack window: at most one is in flight, re-requested when the pipe has drained or after 1 s, and from a 250 ms timer so a still screen also recovers. The in-flight window is about 0.1 s of the acknowledged rate (floor 20 KB). Sustained skipping lowers the encoder bitrate 30% per 2 s (floor 600 kbps, recovering 15% per 2 s after 4 s of calm), the encoder has a `DataRateLimits` cap of 1.5x the average per second, and the GOP is 10 s (resync is on demand, TCP does not lose frames). JPEG drops force the next capture even if the screen then stops changing.
+
+On the phone: a decoder that falls behind (`decodeQueueSize > 6`), or a frame for a display the page is not showing, now discards every delta until a keyframe and asks the Mac for one (re-sending `0x14`), instead of decoding deltas against a missing reference. `0x14` is also sent when the video probe finishes after the minimap already subscribed. Streams that fail to start retry with backoff (2, 4, 8, 16, 30 s) and tear down their encoder session; the streams restart when the display arrangement or resolution changes.
 
 ### Input is not regressed
 
-`bench/input-check.mjs` opens a WebSocket like the phone, subscribes to the main display, sends 1250 MOVE messages at 125 Hz (+1 pt for half the run, then back), pings at 20 Hz and counts cursor-feed frames. Old = `origin/main` binary, built separately. No clicks were sent (a click would land on the real Mac cursor), so click ordering was not exercised end to end.
+`bench/input-check.mjs` opens a WebSocket like the phone, subscribes to the main display, sends 1250 MOVE messages at 125 Hz (+1 pt for half the run, then back), pings at 20 Hz and counts cursor-feed frames. Old = `origin/main` binary. No clicks were sent (a click would land on the real Mac cursor), so click ordering was not exercised end to end.
+
+Clean loopback (no link emulation, nothing queues, so this only shows the code path did not regress):
 
 | Server | Stream | Cursor feed | Min gap | Ping p50 / p95 / max | Cursor drift after the round trip |
 |---|---|---|---|---|---|
 | origin/main | JPEG 3.4 fps | 29.0 Hz | 28.3 ms | 0.18 / 0.31 / 0.6 ms | 1 pt |
-| this PR | JPEG 29 fps | 28.9 Hz | 28.4 ms | 0.16 / 0.26 / 0.5 ms | 4 pt |
-| this PR | H.264 ~50 fps | 29.0 Hz | 28.3 ms | 0.19 / 0.31 / 0.4 ms | 2 pt |
+| this PR (first version) | JPEG 29 fps | 28.9 Hz | 28.4 ms | 0.16 / 0.26 / 0.5 ms | 4 pt |
+| this PR (first version) | H.264 ~50 fps | 29.0 Hz | 28.3 ms | 0.19 / 0.31 / 0.4 ms | 2 pt |
+
+Under the emulated weak links, with H.264 streaming. The cursor feed (0x10) and the pongs share one socket with the video, so they queue behind it; the ping round trip is the queueing delay, the cursor gap is the arrival spacing:
+
+| Link | Video | Cursor feed | Cursor gap p50 / p95 / max | Ping p50 / p95 / max | Drift |
+|---|---|---|---|---|---|
+| 3 Mbps, 80 ms | off | n/a | n/a | 80.7 / 81.6 / 82.1 ms | n/a |
+| 3 Mbps, 80 ms | H.264 | 28.9 Hz | 33.9 / 44.9 / 155 ms | 130 / 347 / 368 ms | 1 pt |
+| 8 Mbps, 40 ms | off | n/a | n/a | 40.8 / 41.6 / 44.1 ms | n/a |
+| 8 Mbps, 40 ms | H.264 | 28.9 Hz | 33.8 / 40.2 / 100 ms | 42.4 / 53.0 / 102 ms | 3 pt |
+
+So the cursor feed keeps its 29 Hz rate and no motion is lost, but on a 3 Mbps link the pong/cursor round trip is up to ~270 ms worse at p95 than the link alone, because it waits behind video and keyframes. At 8 Mbps the cost is ~10 ms. This is the price of sharing the socket; a priority path for cursor frames would need a second connection (not done). Moves and clicks go the other way and are not affected by video. The 8 Mbps row was measured just before the 10 s GOP change; the 3 Mbps row after it.
 
 Motion coalescing and click-flush live in the page (`sendMove`, `flushNow`, lines ~498-545 of `web/index.html`). This PR does not touch them: `git diff origin/main -- web/index.html` has no hunks in that range.
 
 ### Mac CPU while streaming
 
-`ps` CPU time of the server over the run, busy screen: baseline JPEG 1.9%, tuned JPEG 8.4%, H.264 3.1% (idle screen: 1.8% / 2.5% / near 0%). `powermetrics` needs a password here, so there is no energy figure.
+`ps` CPU time of the server over the run, busy screen: baseline JPEG 1.6-1.9%, tuned JPEG 8.2-8.4%, H.264 3.1% (idle screen: 1.8% / 2.5% / near 0%). `powermetrics` needs a password here, so there is no energy figure.
 
 ## Not measured
 
-- A real Wi-Fi or tailnet (`tailscale serve`) run on a phone. The tablet could not join the Mac's Wi-Fi or reach the tailnet (no Tailscale app) and was then withdrawn from testing; the S25 was not reachable over adb. The weak-link table above is an emulation on the Mac.
+- A real Wi-Fi or tailnet (`tailscale serve`) run on the S25. It became reachable late; I added a temporary `tailscale serve` on :8443 (removed afterwards) and tried the bench page in Chrome there, but the page never finished loading from the phone (the Mac served it fine to curl) and CDP navigation hung. The phone was in use at the time, so I stopped rather than keep poking it, cleaned up my tabs and forwards, and changed no phone settings. The weak-link tables are an emulation on the Mac, not Wi-Fi.
+- Single-viewer only: one encoder per display serves all viewers, so one slow phone also lowers quality for the others.
+- `vidFail()` turns H.264 off for that page for its lifetime (the user reloads to retry).
 - The installed (home-screen) web app on any device.
 - Click ordering end to end (see above).
 - Earlier note on stalls: loopback and USB runs never exercised TCP head-of-line blocking on their own. Evidence that H.264 plateaus on TCP: none, since it ran at the capture rate (~56 fps), so step 3 (WebRTC/UDP) was not started.

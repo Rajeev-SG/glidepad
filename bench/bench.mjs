@@ -49,7 +49,7 @@ if (A.link) {
   }).listen(cliPort, '127.0.0.1'); kids.push({ kill() { proxy.close(); } }); // loopback only: the server trusts loopback callers
 }
 const cport = 9300 + Math.floor(Math.random() * 500);
-const q = new URLSearchParams({ mode, secs: String(secs), codec, aspect: A.aspect || '4', ...(mode === 'zoom' ? { tele: A.tele || '0.04,0.07' } : {}) });
+const q = new URLSearchParams({ v: String(Date.now()), mode, secs: String(secs), codec, aspect: A.aspect || '4', ...(mode === 'zoom' ? { tele: A.tele || '0.04,0.07' } : {}) });
 // --android SERIAL: run the same client page in Chrome on a real Android device over adb (USB reverse tunnel, no settings changed).
 const dev = A.android, adb = (...a) => execFileSync('adb', ['-s', dev, ...a]).toString();
 if (dev) {
@@ -60,7 +60,7 @@ if (dev) {
 let wsurl, pageId;
 for (let i = 0; i < 60 && !wsurl; i++) {
   await new Promise(r => setTimeout(r, 200));
-  try { const t = await (await fetch(`http://127.0.0.1:${cport}/json`)).json(); const pg = dev ? t.find(x => x.type === 'page' && x.url.includes('client.html')) : t.find(x => x.type === 'page'); wsurl = pg?.webSocketDebuggerUrl; pageId = pg?.id; } catch {}
+  try { const t = await (await fetch(`http://127.0.0.1:${cport}/json`)).json(); const pg = dev ? t.find(x => x.type === 'page' && x.url.includes('client.html') && x.url.includes(q.get('v'))) : t.find(x => x.type === 'page'); wsurl = pg?.webSocketDebuggerUrl; pageId = pg?.id; } catch {}
 }
 if (!wsurl) throw new Error('no CDP');
 const cdp = new WebSocket(wsurl); await new Promise(r => cdp.onopen = r);
@@ -74,6 +74,7 @@ if (dev) { // sync the device clock to the Mac's (the ticker is Mac time): best 
   await send('Runtime.evaluate', { expression: `window.OFFSET=${best.off}` }); console.error(`clock sync rtt ${best.rtt} ms`);
 }
 if (!dev) await send('Page.navigate', { url: `http://127.0.0.1:${cliPort}/client.html?${q}` });
+else if (A.url) { await send('Page.navigate', { url: `${A.url.replace(/\/$/, '')}/client.html?${q}` }); await new Promise(r => setTimeout(r, 1500)); }
 await new Promise(r => setTimeout(r, (secs + 2) * 1000));
 const cpu1 = cpu(), t1 = Date.now();
 const res = await send('Runtime.evaluate', { expression: 'JSON.stringify(window.R)', returnByValue: true });
