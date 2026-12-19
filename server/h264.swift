@@ -19,6 +19,17 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var forceKey = true
     private var frameNo: Int64 = 0
     var onStop: (() -> Void)?
+    private var kbps = h264Kbps, lastCongest = 0.0, lastRaise = 0.0
+
+    /// Socket backed up: ask for a fresh keyframe and drop the bitrate 30% (floor 600 kbps). Recovers 15% every 2 s after 4 s of calm.
+    func congested() {
+        q.async {
+            let t = CACurrentMediaTime()
+            if t - self.lastCongest > 2 { self.lastCongest = t; self.kbps = max(600, self.kbps * 7 / 10); self.applyRate() }
+            self.forceKey = true; if let b = self.lastBuf { self.encode(b) }
+        }
+    }
+    private func applyRate() { if let s = session { VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: kbps * 1000 as CFNumber) } }
 
     init(_ id: UInt32) { displayID = id; q = DispatchQueue(label: "touchpad.h264.\(id)", qos: .userInteractive) }
 
@@ -76,6 +87,8 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private func encode(_ pb: CVPixelBuffer) {
         guard let s = session else { return }
         frameNo += 1
+        let now = CACurrentMediaTime()
+        if kbps < h264Kbps, now - lastCongest > 4, now - lastRaise > 2 { lastRaise = now; kbps = min(h264Kbps, kbps * 115 / 100); applyRate() }
         var props: CFDictionary? = nil
         if forceKey { props = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary; forceKey = false }
         let id = displayID
@@ -145,6 +158,7 @@ final class H264Streams: @unchecked Sendable {
             }
         }
     }
+    func congested(_ id: UInt32) { lock.lock(); let s = active[id]; lock.unlock(); s?.congested() }
     func requestKey(_ id: UInt32) { lock.lock(); let s = active[id]; lock.unlock(); s?.requestKey() }
 }
 let h264Streams = H264Streams()

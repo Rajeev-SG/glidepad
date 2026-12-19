@@ -54,7 +54,7 @@ async function decodeJpeg(bytes,jpeg){
     const v=MODE==='thumb'?readTicker(bmp,bmp.width,bmp.height):null;R.cal=cal;R.lastV=v;R.size=[bmp.width,bmp.height];record(t0,bytes,dm,v);bmp.close()}catch(e){R.err=String(e)}
 }
 const ws=new WebSocket(`ws://${location.host}/ws`);ws.binaryType='arraybuffer';
-let started=false;
+let started=false,rx=0;setInterval(()=>{if(rx&&ws.readyState===1){ws.send(new Uint8Array([0x15,Math.min(rx,255)]));rx=0}},50);
 ws.onmessage=async e=>{
   const d=e.data,v=new DataView(d),ty=v.getUint8(0);
   if(ty===0x0E){
@@ -71,7 +71,8 @@ ws.onmessage=async e=>{
     return;
   }
   if(!started)return;
-  if(ty===0x14){onH264(d);return}
+  if(ty===0x14){rx++;onH264(d);return}
+  if(ty===0x0F)rx++;
   if(MODE==='thumb'&&ty===0x0F&&d.byteLength>5)onFrame(d.byteLength,d.slice(5));
   else if(MODE==='zoom'&&ty===0x13&&d.byteLength>17)onFrame(d.byteLength,d.slice(17));
 };

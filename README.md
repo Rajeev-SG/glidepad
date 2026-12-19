@@ -322,6 +322,7 @@ All messages are binary WebSocket frames. The first byte is the type, and number
 | `0x0B` | MEDIA | `u8 action` | 0 play/pause, 1 next, 2 previous as HID media keys (server only, unused by the web app) |
 | `0x0D` | TELEPORT | `u32 display, f32 fx, f32 fy` | Warp to a fraction (0–1) of a display |
 | `0x11` | SUBSCRIBE | `u32 display` | Stream thumbnails and cursor for this display (0 = stop) |
+| `0x15` | FRAME_ACK | `u8 n` | n minimap frames (`0x0F`/`0x14`) arrived since the last ack, sent every 50 ms. The Mac caps frames in flight to the acknowledged rate, so a slow link drops frames and lowers the video bitrate instead of queueing seconds of them. Phones that never ack are unaffected |
 | `0x14` | VIDEO | `u8 on` | 1 = this phone can decode H.264 (WebCodecs): the minimap arrives as `0x14` video instead of `0x0F` JPEGs. 0 = back to JPEG |
 | `0x12` | ZOOM | `u8 on, f32 aspect` | Typing zoom view on/off and its width/height ratio |
 

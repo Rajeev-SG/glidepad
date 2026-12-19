@@ -565,7 +565,7 @@ function connect() {
   ws = s;
   s.onopen = () => {
     if (ws !== s) return;
-    open = true; retry = 0; setDot('ok'); lastPong = now(); ping(); updateMeta(); renderMedia(); mmSync(); zSync();
+    open = true; retry = 0; setDot('ok'); ackStart(); lastPong = now(); ping(); updateMeta(); renderMedia(); mmSync(); zSync();
   };
   s.onmessage = e => {
     const d = e.data;
@@ -574,8 +574,8 @@ function connect() {
     const v = new DataView(d);
     const ty = v.getUint8(0);
     if (ty === 0x10) { if (d.byteLength >= 13) mmCursor(v.getFloat32(1, LE), v.getFloat32(5, LE), v.getUint32(9, LE)); return; }
-    if (ty === 0x14) { if (d.byteLength > 6) vidFrame(d); return; }
-    if (ty === 0x0F) { if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
+    if (ty === 0x14) { rxFrames++; if (d.byteLength > 6) vidFrame(d); return; }
+    if (ty === 0x0F) { rxFrames++; if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
     if (ty === 0x13) { if (d.byteLength > 17) zFrame(d); return; }
     if (ty === 0x0E) { mmDisplays(d); return; }
     if (v.getUint8(0) === 0x0C) { setMedia(v.getUint8(1) === 1, new TextDecoder().decode(new Uint8Array(d, 2))); return; }
@@ -588,7 +588,7 @@ function connect() {
   s.onerror = () => { if (ws === s) drop(); };
 }
 function drop() {
-  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false; vidSent = false; vidReset();
+  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false; vidSent = false; vidReset(); clearInterval(ackTimer);
   pmx = pmy = psx = psy = 0;
   if (s) { s.onopen = s.onclose = s.onerror = s.onmessage = null; try { s.close(); } catch (_) {} }
   setDot(''); rttEl.textContent = '—'; updateMeta();
@@ -1238,6 +1238,9 @@ let cx = 0, cy = 0, tx = 0, ty = 0, cVis = false, cOn = false, cSnap = true, aVi
 const mmShown = () => land || (S.minimap && !S.mmCollapsed);   // stream + draw active (minimap or landscape preview)
 /* H.264 live screen (0x14). Phones with WebCodecs get the minimap as hardware-encoded video (~60 fps); the rest keep the JPEG
    thumbnails. Frame: 0x14, u32 display, u8 key, Annex B. Decoded frames go through the same gotBmp() path as JPEG bitmaps. */
+/* Frame acks (0x15): tell the Mac how many video/JPEG frames arrived so it can cap frames in flight on a slow link. */
+let rxFrames = 0, ackTimer = 0;
+function ackStart() { clearInterval(ackTimer); rxFrames = 0; ackTimer = setInterval(() => { if (rxFrames && open && ws) { ws.send(new Uint8Array([0x15, Math.min(rxFrames, 255)])); rxFrames = 0; } }, 50); }
 let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0;
 (function vidProbe() {
   if (!window.VideoDecoder || !window.EncodedVideoChunk || /[?&]jpeg=1/.test(location.search)) return;

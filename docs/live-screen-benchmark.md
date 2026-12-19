@@ -48,8 +48,47 @@ Typing-zoom strip (JPEG only, unchanged format): about 6.7 fps before, 8-15 fps 
 
 "Dirty-region capture" was not tried: ScreenCaptureKit's per-frame dirty rects are only available on the streaming API, which the H.264 path already uses (it delivers frames only when the screen changes).
 
+## Weak link, busy screen, input and CPU (follow-up)
+
+Everything below uses the Mac headless-Chrome client; no Android device was used for it (the tablet was withdrawn, the S25 is not reachable over adb from mac-m5). The ticker window also paints scrolling text and moving blocks (`--busy 1`) so the encoder has real work: H.264 then runs at ~5 Mbps and JPEG at ~27 Mbps. Weak links are **emulated**: `--link KBPS:MS` puts a throttling TCP proxy (rate limit, delay, back-pressure) between the client and the server. This is not a real Wi-Fi or tailnet measurement. Reproduce with `bench/matrix.sh`.
+
+| Path | Link | Shown fps | KB/s | Glass-to-glass p50 / p95 ms | Stalls >150 ms / >300 ms | Server CPU |
+|---|---|---|---|---|---|---|
+| Baseline JPEG (3 fps settings) | clean | 3.3 | 622 | 41 / 49 | 48 / 25 (it is a 3 fps feed) | 1.9% |
+| Tuned JPEG | clean | 26.2 | 3371 | 30 / 66 | 0 / 0 | 8.4% |
+| H.264 | clean | 54.1 | 589 | 40 / 45 | 3 / 0 | 3.1% |
+| Baseline JPEG | 8 Mbps, 40 ms | 3.3 | 614 | 280 / 290 | 48 / 23 | 1.8% |
+| Tuned JPEG | 8 Mbps, 40 ms | 7.4 | 964 | 932 / 1010 | 4 / 0 | 8.3% |
+| H.264 | 8 Mbps, 40 ms | 53.9 | 586 | 83 / 154 | 2 / 0 | 3.1% |
+| Baseline JPEG | 3 Mbps, 80 ms | 1.8 | 339 | 1862 / 1992 | 26 / 26 | 2.0% |
+| Tuned JPEG | 3 Mbps, 80 ms | 2.7 | 356 | 1231 / 1896 | 40 / 40 | 8.5% |
+| H.264 | 3 Mbps, 80 ms | 7-8 or ~50, depending on the run (one run in the matrix delivered nothing) | 190-310 | 280-480 p95 (when running) | many | 3% |
+
+Reading it: at 8 Mbps the tuned JPEG feed cannot keep up (7 fps, ~1 s old) while H.264 is unaffected. At 3 Mbps (below H.264's ~5 Mbps appetite) nothing is good; H.264 degrades to a few fps with sub-second latency and no multi-second freezes, but it is **not stable there**: repeated runs landed at 7-8 fps in two cases, ~50 fps in a third, and one matrix run delivered no frames at all. I did not find the cause of the zero-frame run. Treat 3 Mbps H.264 as unresolved.
+
+What the server now does on a slow link (added in this follow-up, after a first version let frames queue for seconds): the phone acks frames (`0x15`), the Mac caps frames in flight (JPEG: 2; video: about 0.3 s of the acknowledged rate, floor 48 KB), drops the rest, asks for a fresh keyframe and lowers the encoder bitrate 30% per 2 s (floor 600 kbps), recovering 15% per 2 s after 4 s of calm. JPEG drops force the next capture even if the screen then stops changing.
+
+### Input is not regressed
+
+`bench/input-check.mjs` opens a WebSocket like the phone, subscribes to the main display, sends 1250 MOVE messages at 125 Hz (+1 pt for half the run, then back), pings at 20 Hz and counts cursor-feed frames. Old = `origin/main` binary, built separately. No clicks were sent (a click would land on the real Mac cursor), so click ordering was not exercised end to end.
+
+| Server | Stream | Cursor feed | Min gap | Ping p50 / p95 / max | Cursor drift after the round trip |
+|---|---|---|---|---|---|
+| origin/main | JPEG 3.4 fps | 29.0 Hz | 28.3 ms | 0.18 / 0.31 / 0.6 ms | 1 pt |
+| this PR | JPEG 29 fps | 28.9 Hz | 28.4 ms | 0.16 / 0.26 / 0.5 ms | 4 pt |
+| this PR | H.264 ~50 fps | 29.0 Hz | 28.3 ms | 0.19 / 0.31 / 0.4 ms | 2 pt |
+
+Motion coalescing and click-flush live in the page (`sendMove`, `flushNow`, lines ~498-545 of `web/index.html`). This PR does not touch them: `git diff origin/main -- web/index.html` has no hunks in that range.
+
+### Mac CPU while streaming
+
+`ps` CPU time of the server over the run, busy screen: baseline JPEG 1.9%, tuned JPEG 8.4%, H.264 3.1% (idle screen: 1.8% / 2.5% / near 0%). `powermetrics` needs a password here, so there is no energy figure.
+
 ## Not measured
 
-- Weak-Wi-Fi / `tailscale serve` TCP stutter. Both clients reached the server over loopback or a USB tunnel, so TCP head-of-line blocking was never exercised. Evidence that H.264 plateaus on TCP: none, since it ran at the capture rate (~56 fps), so step 3 (WebRTC/UDP) was not started.
+- A real Wi-Fi or tailnet (`tailscale serve`) run on a phone. The tablet could not join the Mac's Wi-Fi or reach the tailnet (no Tailscale app) and was then withdrawn from testing; the S25 was not reachable over adb. The weak-link table above is an emulation on the Mac.
+- The installed (home-screen) web app on any device.
+- Click ordering end to end (see above).
+- Earlier note on stalls: loopback and USB runs never exercised TCP head-of-line blocking on their own. Evidence that H.264 plateaus on TCP: none, since it ran at the capture rate (~56 fps), so step 3 (WebRTC/UDP) was not started.
 - Mac energy (needs `powermetrics`/sudo); CPU % is the proxy.
 - The Samsung phone itself, and the installed home-screen web app (the tablet runs the harness page in a Chrome tab, not the installed app).

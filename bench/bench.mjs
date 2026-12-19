@@ -8,6 +8,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import net from 'node:net';
 const A = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, v) => x.startsWith('--') ? [...a, [x.slice(2), v[i + 1]]] : a, []));
 const mode = A.mode || 'thumb', secs = +(A.secs || 20), port = +(A.port || 8799), label = A.label || 'run', codec = A.codec || 'jpeg';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,18 +27,34 @@ await new Promise(r => setTimeout(r, 1500));
 const cpu = () => { const t = execFileSync('ps', ['-o', 'cputime=', '-p', String(srv.pid)]).toString().trim(); const [m, s] = t.split(':'); return +m * 60 + +s; };
 
 // Ticker window: headed Chrome, small, top-left of the main display.
-const TX = 60, TY = 80, TW = 760, TH = 140;
-if (!A.idle) run(CHROME, [`--user-data-dir=${tmp}/ticker`, `--app=http://127.0.0.1:${port}/ticker.html`, `--window-position=${TX},${TY}`, `--window-size=${TW},${TH}`, '--no-first-run', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']);
+const TX = 60, TY = 80, TW = 760, TH = A.busy ? 520 : 140;
+if (!A.idle) run(CHROME, [`--user-data-dir=${tmp}/ticker`, `--app=http://127.0.0.1:${port}/ticker.html${A.busy ? '?busy=1' : ''}`, `--window-position=${TX},${TY}`, `--window-size=${TW},${TH}`, '--no-first-run', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']);
 await new Promise(r => setTimeout(r, 3000));
 
 // Client: headless Chrome driven over CDP.
+// --link KBPS:LATENCY_MS : emulate a weak link between server and client with a throttling TCP proxy (server->client
+// direction rate-limited, delayed, with back-pressure like a real socket). Chrome's own throttling skips WebSockets.
+let cliPort = port;
+if (A.link) {
+  const [kbps, lat] = A.link.split(':').map(Number); cliPort = port + 1;
+  net.createServer(c => {
+    const u = net.connect(port, '127.0.0.1'); c.pipe(u);
+    let free = 0; // earliest time the link is free (ms epoch)
+    u.on('data', d => {
+      const now = Date.now(); free = Math.max(free, now) + d.length * 8 / kbps;
+      if (free - now > 250) { u.pause(); setTimeout(() => u.resume(), free - now - 150); }
+      setTimeout(() => { if (!c.destroyed) c.write(d); }, free - now + lat);
+    });
+    u.on('end', () => setTimeout(() => c.end(), Math.max(free - Date.now(), 0) + lat + 20)); c.on('error', () => u.destroy()); u.on('error', () => c.destroy()); c.on('close', () => u.destroy());
+  }).listen(cliPort); kids.push({ kill() {} });
+}
 const cport = 9300 + Math.floor(Math.random() * 500);
 const q = new URLSearchParams({ mode, secs: String(secs), codec, aspect: A.aspect || '4', ...(mode === 'zoom' ? { tele: A.tele || '0.04,0.07' } : {}) });
 // --android SERIAL: run the same client page in Chrome on a real Android device over adb (USB reverse tunnel, no settings changed).
 const dev = A.android, adb = (...a) => execFileSync('adb', ['-s', dev, ...a]).toString();
 if (dev) {
-  adb('reverse', `tcp:${port}`, `tcp:${port}`); adb('forward', `tcp:${cport}`, 'localabstract:chrome_devtools_remote');
-  adb('shell', `am start -a android.intent.action.VIEW -d 'http://localhost:${port}/client.html?${q}' -p com.android.chrome`);
+  adb('reverse', `tcp:${cliPort}`, `tcp:${cliPort}`); adb('forward', `tcp:${cport}`, 'localabstract:chrome_devtools_remote');
+  adb('shell', `am start -a android.intent.action.VIEW -d 'http://localhost:${cliPort}/client.html?${q}' -p com.android.chrome`);
 } else run(CHROME, ['--headless=new', `--remote-debugging-port=${cport}`, `--user-data-dir=${tmp}/client`, '--no-first-run', 'about:blank']);
 let wsurl, pageId;
 for (let i = 0; i < 60 && !wsurl; i++) {
@@ -55,7 +72,7 @@ if (dev) { // sync the device clock to the Mac's (the ticker is Mac time): best 
   for (let i = 0; i < 30; i++) { const a = Date.now(); const r = await send('Runtime.evaluate', { expression: 'Date.now()', returnByValue: true }); const b = Date.now(); if (b - a < best.rtt) best = { rtt: b - a, off: (a + b) / 2 - r.result.value }; }
   await send('Runtime.evaluate', { expression: `window.OFFSET=${best.off}` }); console.error(`clock sync rtt ${best.rtt} ms`);
 }
-if (!dev) await send('Page.navigate', { url: `http://127.0.0.1:${port}/client.html?${q}` });
+if (!dev) await send('Page.navigate', { url: `http://127.0.0.1:${cliPort}/client.html?${q}` });
 await new Promise(r => setTimeout(r, (secs + 2) * 1000));
 const cpu1 = cpu(), t1 = Date.now();
 const res = await send('Runtime.evaluate', { expression: 'JSON.stringify(window.R)', returnByValue: true });
@@ -65,11 +82,11 @@ const out = {
   label, mode, codec, secs, recvFps: +((R.recv || R.frames) / secs).toFixed(1), fps: +(R.frames / secs).toFixed(1), kbPerSec: Math.round(R.bytes / secs / 1024), kbPerFrame: R.frames ? Math.round(R.bytes / R.frames / 1024) : 0,
   decodeMsP50: pct(R.decodeMs, .5), decodeMsP95: pct(R.decodeMs, .95),
   g2gMsP50: pct(R.latMs, .5), g2gMsP95: pct(R.latMs, .95), g2gSamples: R.latMs.length,
-  gapMsP95: pct(R.gaps, .95), gapMsMax: R.gaps.length ? +Math.max(...R.gaps).toFixed(0) : null,
+  stalls150: R.gaps.filter(g => g > 150).length, stalls300: R.gaps.filter(g => g > 300).length, link: A.link || null, busy: !!A.busy, gapMsP95: pct(R.gaps, .95), gapMsMax: R.gaps.length ? +Math.max(...R.gaps).toFixed(0) : null,
   serverCpuPct: +(100 * (cpu1 - cpu0) / ((t1 - t0) / 1000)).toFixed(1), err: R.err, display: R.display && { w: R.display.w, h: R.display.h }, dbg: { cal: R.cal, lastV: R.lastV, size: R.size },
 };
 console.log(JSON.stringify(out));
 if (A.json) writeFileSync(A.json, JSON.stringify(out, null, 2));
 if (!out.frames && !R.frames) console.error(slog.slice(-500));
-if (dev) { try { await fetch(`http://127.0.0.1:${cport}/json/close/${pageId}`); adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); adb('reverse', '--remove', `tcp:${port}`); adb('forward', '--remove', `tcp:${cport}`); } catch {} }
+if (dev) { try { await fetch(`http://127.0.0.1:${cport}/json/close/${pageId}`); adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); adb('reverse', '--remove', `tcp:${cliPort}`); adb('forward', '--remove', `tcp:${cport}`); } catch {} }
 stopAll(); process.exit(0);
