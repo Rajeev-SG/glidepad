@@ -37,7 +37,7 @@ await new Promise(r => setTimeout(r, 3000));
 let cliPort = port;
 if (A.link) {
   const [kbps, lat] = A.link.split(':').map(Number); cliPort = port + 1;
-  net.createServer(c => {
+  const proxy = net.createServer(c => {
     const u = net.connect(port, '127.0.0.1'); c.pipe(u);
     let free = 0; // earliest time the link is free (ms epoch)
     u.on('data', d => {
@@ -46,7 +46,7 @@ if (A.link) {
       setTimeout(() => { if (!c.destroyed) c.write(d); }, free - now + lat);
     });
     u.on('end', () => setTimeout(() => c.end(), Math.max(free - Date.now(), 0) + lat + 20)); c.on('error', () => u.destroy()); u.on('error', () => c.destroy()); c.on('close', () => u.destroy());
-  }).listen(cliPort); kids.push({ kill() {} });
+  }).listen(cliPort, '127.0.0.1'); kids.push({ kill() { proxy.close(); } }); // loopback only: the server trusts loopback callers
 }
 const cport = 9300 + Math.floor(Math.random() * 500);
 const q = new URLSearchParams({ mode, secs: String(secs), codec, aspect: A.aspect || '4', ...(mode === 'zoom' ? { tele: A.tele || '0.04,0.07' } : {}) });
