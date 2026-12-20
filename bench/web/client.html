@@ -55,7 +55,7 @@ async function decodeJpeg(bytes,jpeg){
   try{const bmp=await createImageBitmap(new Blob([jpeg],{type:'image/jpeg'}));const dm=performance.now()-t0;
     const v=MODE==='thumb'?readTicker(bmp,bmp.width,bmp.height):null;R.cal=cal;R.lastV=v;R.size=[bmp.width,bmp.height];record(t0,bytes,dm,v);bmp.close()}catch(e){R.err=String(e)}
 }
-const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);ws.binaryType='arraybuffer';
+const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}${location.pathname.replace(/[^/]*$/,"")}ws`);ws.binaryType='arraybuffer';
 let started=false,rx=0,sent=0,parts=[];ws.onopen=()=>ws.send(new Uint8Array([0x18]));
 const ab=new ArrayBuffer(5),av=new DataView(ab);setInterval(()=>{if(rx!==sent&&ws.readyState===1){sent=rx;av.setUint8(0,0x15);av.setUint32(1,rx,true);ws.send(ab)}},8);
 ws.onmessage=e=>{
