@@ -856,6 +856,10 @@ let thumbMs = Int(env["THUMB_MS"] ?? "") ?? 33        // timer period
 let thumbEvery = Int(env["THUMB_EVERY"] ?? "") ?? 1    // capture every Nth tick
 let thumbW = Double(env["THUMB_W"] ?? "") ?? 1280
 let thumbQ = Double(env["THUMB_Q"] ?? "") ?? 0.6
+/// Does this viewer get JPEG thumbnails of display `id`? Phones without WebCodecs always; phones with it only while H.264 for that display is down.
+func jpegWanted(_ c: Conn, _ id: UInt32) -> Bool {
+    c.sub == id && !c.closing && (!c.h264 || h264Streams.unavailable(id))
+}
 final class ScreenThumbs: @unchecked Sendable {
     private let q = DispatchQueue(label: "touchpad.thumbs", qos: .utility)
     private var content: SCShareableContent?, contentAt = Date.distantPast
@@ -865,8 +869,8 @@ final class ScreenThumbs: @unchecked Sendable {
     func invalidate() { q.async { self.content = nil } }
     func zoomDone() { q.async { self.zoomInFlight = false } }
     func zoomChanged(_ j: Data) -> Bool { q.sync { if self.lastZoom == j { return false }; self.lastZoom = j; return true } }
-    func shareable() async throws -> SCShareableContent {
-        if let c = q.sync(execute: { Date().timeIntervalSince(self.contentAt) < 10 ? self.content : nil }) { return c }
+    func shareable(fresh: Bool = false) async throws -> SCShareableContent {
+        if !fresh, let c = q.sync(execute: { Date().timeIntervalSince(self.contentAt) < 10 ? self.content : nil }) { return c }
         let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         q.async { self.content = c; self.contentAt = Date() }
         return c
@@ -880,11 +884,13 @@ final class ScreenThumbs: @unchecked Sendable {
         t.schedule(deadline: .now() + 0.5, repeating: .milliseconds(thumbMs), leeway: .milliseconds(max(thumbMs / 5, 2)))
         t.setEventHandler { [self] in
             tick += 1
-            let (wanted, zoomWanted) = eventQueue.sync {
-                (Set(conns.values.compactMap { $0.sub == 0 || $0.h264 ? nil : $0.sub }), conns.values.contains { $0.zoom && !$0.closing })
+            let (wantedAll, zoomWanted) = eventQueue.sync {
+                (Set(conns.values.compactMap { $0.sub == 0 || $0.closing ? nil : $0.sub }), conns.values.contains { $0.zoom && !$0.closing })
             }
             let vid = eventQueue.sync { Set(conns.values.compactMap { $0.sub != 0 && $0.h264 && !$0.closing ? $0.sub : nil }) }
-            if tick % 6 == 0 || !vid.isEmpty { h264Streams.update(wanted: vid) { try await self.shareable() } }
+            if tick % 6 == 0 || !vid.isEmpty { h264Streams.update(wanted: vid) { fresh in try await self.shareable(fresh: fresh) } }
+            // JPEG for phones without video, and for a display whose H.264 stream cannot start (see jpegWanted).
+            let wanted = wantedAll.filter { id in eventQueue.sync { conns.values.contains { jpegWanted($0, id) } } }
             if zoomWanted && !zoomInFlight { zoomInFlight = true; captureZoom() } // ~6 fps
             if tick % thumbEvery == 0 {
                 for id in wanted where !inFlight.contains(id) {
@@ -908,8 +914,10 @@ final class ScreenThumbs: @unchecked Sendable {
                     c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                     q.async { self.content = c; self.contentAt = Date() }
                 }
-                guard let d = c.displays.first(where: { $0.displayID == id }) else { return }
-                let mine = c.windows.filter { $0.owningApplication?.processID == getpid() }
+                var shown = c
+                if !c.displays.contains(where: { $0.displayID == id }) { shown = try await self.shareable(fresh: true) } // cached list predates this display
+                guard let d = shown.displays.first(where: { $0.displayID == id }) else { return }
+                let mine = shown.windows.filter { $0.owningApplication?.processID == getpid() }
                 let filter = SCContentFilter(display: d, excludingWindows: mine)
                 let cfg = SCStreamConfiguration()
                 let w = thumbW, h = (w * Double(d.height) / Double(max(d.width, 1))).rounded()
@@ -930,7 +938,7 @@ final class ScreenThumbs: @unchecked Sendable {
                 var f = [UInt8](repeating: 0, count: 5); f[0] = 0x0F
                 withUnsafeBytes(of: id.littleEndian) { f.replaceSubrange(1..<5, with: $0) }
                 f += jpeg
-                eventQueue.async { for cn in conns.values where cn.sub == id && !cn.h264 && !cn.closing { cn.sendThumb(f, display: id) } }
+                eventQueue.async { for cn in conns.values where jpegWanted(cn, id) { cn.sendThumb(f, display: id) } }
             } catch {
                 q.async { if !self.warned { self.warned = true; log("Screen capture unavailable (grant Screen Recording): \(error.localizedDescription)") } }
             }

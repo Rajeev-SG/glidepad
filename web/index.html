@@ -1259,7 +1259,7 @@ function ackStart() {
   ws.send(new Uint8Array([0x18]));                          // 0x18: I ack media bytes and can reassemble 0x17 chunks
   ackTimer = setInterval(() => { if (rxBytes !== ackedRx && open && ws) { ackedRx = rxBytes; ackV.setUint8(0, 0x15); ackV.setUint32(1, rxBytes, LE); ws.send(ackB); } }, 8);
 }
-let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0, vidNeedKey = true, vidAskAt = 0;
+let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0, vidNeedKey = true, vidAskAt = 0, vidGot = 0, vidErr = 0, vidStall = 0;
 /* Lost sync (decoder behind, display mismatch): discard deltas until a keyframe, and ask the Mac for one (re-sending 0x14 does that). */
 function vidResync() {
   vidNeedKey = true;
@@ -1275,36 +1275,57 @@ function vidFail() {                    // decoder broke: tell the Mac to send J
   vidReset(); vidOk = false;
   if (open && ws) { ws.send(new Uint8Array([0x14, 0])); mmSubId = 0; vidSent = false; mmSync(); }
 }
+function vidBroke() {                   // one decoder error is recoverable (new display, odd stream): rebuild on the next keyframe; repeated ones mean JPEG
+  vidReset();
+  if (++vidErr >= 3) vidFail(); else vidResync();
+}
 function vidFrame(buf) {
   if (!mmShown() || selI < 0) { vidResync(); return; }
   const id = new DataView(buf).getUint32(1, LE);
   if (id !== D[selI].id) { vidResync(); return; }
   const key = new DataView(buf).getUint8(5) === 1, u = new Uint8Array(buf, 6);
   if (key) {
-    const sps = Array.from(u.subarray(5, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
-    if (!vidDec || sps !== vidSps) {
+    // The decoder is keyed on display + the whole SPS (size, level, everything), not just profile/level: two displays of the
+    // same size share profile/level, and its output callback is bound to the display it was made for.
+    let e = 4; while (e + 3 < u.length && !(u[e] === 0 && u[e + 1] === 0 && u[e + 2] === 0 && u[e + 3] === 1)) e++;
+    const sps = id + ':' + Array.from(u.subarray(4, Math.min(e, u.length))).map(b => b.toString(16).padStart(2, '0')).join('');
+    if (!vidDec || sps !== vidSps || vidDec.state !== 'configured') {
       vidReset(); vidSps = sps;
-      vidDec = new VideoDecoder({ output: f => { gotBmp(id, f); }, error: () => vidFail() });
-      vidDec.configure({ codec: 'avc1.' + sps, optimizeForLatency: true });
+      const codec = 'avc1.' + Array.from(u.subarray(5, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
+      try {
+        const dec = new VideoDecoder({
+          output: f => { if (vidDec === dec) { vidGot = now(); vidErr = 0; gotBmp(id, f); } else f.close(); },
+          error: () => { if (vidDec === dec) vidBroke(); }
+        });
+        vidDec = dec;
+        dec.configure({ codec, optimizeForLatency: true });
+      } catch (_) { vidBroke(); return; }
     }
     vidNeedKey = false;
   } else if (vidNeedKey) return;               // no valid reference yet: never decode (and show) a delta on top of nothing
   if (!vidDec || vidDec.state !== 'configured') return;
   if (vidDec.decodeQueueSize > 6) { vidResync(); return; }   // behind: drop this and everything until the next keyframe
-  try { vidDec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ++vidSeq, data: u })); } catch (_) { vidFail(); }
+  try { vidDec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ++vidSeq, data: u })); } catch (_) { vidBroke(); }
 }
 function mmSync() {
   if (!open) { mmSubId = 0; return; }
   const id = mmShown() && !document.hidden && selI >= 0 ? D[selI].id : 0;
   if (vidOk && !vidSent) { ws.send(new Uint8Array([0x14, 1])); vidSent = true; vidNeedKey = true; }
   if (id === mmSubId) return;
-  subV.setUint32(1, id, LE); ws.send(subB); mmSubId = id;
+  subV.setUint32(1, id, LE); ws.send(subB); mmSubId = id; vidStall = 0;
   if (id) armFrameTimer(); else { clearTimeout(frameTimer); frameTimer = 0; }
 }
 function armFrameTimer() { clearTimeout(frameTimer); frameTimer = setTimeout(onNoFrames, 3000); }
 function onNoFrames() {
   frameTimer = 0;
   if (!mmShown()) return;
+  // Video on, nothing decoded for this display: ask for a fresh keyframe (a still screen is re-encoded on request); if even that
+  // yields nothing twice, give up on H.264 and let the Mac serve JPEG.
+  if (vidOk && vidSent && selI >= 0 && !(mmBmp && bmpId === D[selI].id)) {
+    if (++vidStall >= 3) { vidStall = 0; vidFail(); return; }
+    vidResync(); armFrameTimer(); return;
+  }
+  vidStall = 0;
   // Unchanged screens aren't re-sent: keep showing the last frame of this display.
   if (mmBmp && selI >= 0 && bmpId === D[selI].id) return;
   mmLive = false; noFrames = true; vCv.classList.remove('stale');
