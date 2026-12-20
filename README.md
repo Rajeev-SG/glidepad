@@ -322,7 +322,9 @@ All messages are binary WebSocket frames. The first byte is the type, and number
 | `0x0B` | MEDIA | `u8 action` | 0 play/pause, 1 next, 2 previous as HID media keys (server only, unused by the web app) |
 | `0x0D` | TELEPORT | `u32 display, f32 fx, f32 fy` | Warp to a fraction (0–1) of a display |
 | `0x11` | SUBSCRIBE | `u32 display` | Stream thumbnails and cursor for this display (0 = stop) |
-| `0x15` | FRAME_ACK | `u8 n` | n minimap frames (`0x0F`/`0x14`) arrived since the last ack, sent every 50 ms. The Mac caps frames in flight to the acknowledged rate, so a slow link drops frames and lowers the video bitrate instead of queueing seconds of them. Phones that never ack are unaffected |
+| `0x15` | MEDIA_ACK | `u32 LE` | Total media bytes (`0x0F`, `0x14`, `0x17`) received since the socket opened, sent by the page every 8 ms when it changed. The Mac keeps in-flight media under a window sized from the acked rate and RTT, so a slow link drops frames and lowers the video bitrate instead of queueing seconds of them, and cursor frames and pongs never wait behind more than one window |
+| `0x17` | MEDIA_CHUNK | `u8 last, bytes` | One media message cut into 2 KB pieces; the page joins them until `last = 1` and then handles the result as the original `0x0F`/`0x14` message |
+| `0x18` | FLOW | none | Client to Mac: this page acks media bytes and reassembles `0x17`; turns flow control on. Pages that never send it keep the old unchunked behaviour |
 | `0x14` | VIDEO | `u8 on` | 1 = this phone can decode H.264 (WebCodecs): the minimap arrives as `0x14` video instead of `0x0F` JPEGs. 0 = back to JPEG |
 | `0x12` | ZOOM | `u8 on, f32 aspect` | Typing zoom view on/off and its width/height ratio |
 
