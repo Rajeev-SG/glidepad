@@ -80,7 +80,7 @@ if (dev) { // sync the device clock to the Mac's (the ticker is Mac time): best 
   await send('Runtime.evaluate', { expression: `window.OFFSET=${best.off}` }); console.error(`clock sync rtt ${best.rtt} ms`);
 }
 if (!dev) await send('Page.navigate', { url: `http://127.0.0.1:${cliPort}/client.html?${q}` });
-else if (A.url) { await send('Page.navigate', { url: `${A.url.replace(/\/$/, '')}/client.html?${q}` }); await new Promise(r => setTimeout(r, 1500)); }
+else if (A.url) await new Promise(r => setTimeout(r, 1500)); // the intent already opened this URL on the phone; navigating the same tab again hung on the S25
 await new Promise(r => setTimeout(r, (secs + 2) * 1000));
 const cpu1 = cpu(), t1 = Date.now();
 const res = await send('Runtime.evaluate', { expression: 'JSON.stringify(window.R)', returnByValue: true });
@@ -96,6 +96,6 @@ const out = {
 console.log(JSON.stringify(out));
 if (A.json) writeFileSync(A.json, JSON.stringify(out, null, 2));
 if (!out.frames && !R.frames) console.error(slog.slice(-500));
-if (A.debug) console.error(slog.split('\n').filter(l => l.includes('flow')).filter((_, i) => i % 5 === 0).join('\n'));
+if (A.debug) console.error(slog.split('\n').filter(l => l.includes('bitrate') || (l.includes('flow') && Math.random() < 0.05)).join('\n'));
 if (dev) { try { await fetch(`http://127.0.0.1:${cport}/json/close/${pageId}`); adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); if (!A.url) adb('reverse', '--remove', `tcp:${cliPort}`); adb('forward', '--remove', `tcp:${cport}`); } catch {} }
 stopAll(); process.exit(0);

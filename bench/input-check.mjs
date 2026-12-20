@@ -43,7 +43,7 @@ ws.onopen2 = null;
 ws.onmessage = e => {
   const d0 = e.data; if (typeof d0 === 'string') return;
   const t0 = new Uint8Array(d0, 0, 1)[0];
-  if (t0 === 0x0F || t0 === 0x14 || t0 === 0x17) rxBytes = (rxBytes + d0.byteLength) >>> 0;
+  if (t0 === 0x0F || t0 === 0x13 || t0 === 0x14 || t0 === 0x17) rxBytes = (rxBytes + d0.byteLength) >>> 0;
   if (t0 === 0x17) { parts.push(new Uint8Array(d0, 2)); if (new Uint8Array(d0, 1, 1)[0] !== 1) return; let n = 0; for (const p of parts) n += p.length; const w = new Uint8Array(n); let o = 0; for (const p of parts) { w.set(p, o); o += p.length } parts = []; return onMsg(w.buffer); }
   onMsg(d0);
 };

@@ -61,7 +61,7 @@ const ab=new ArrayBuffer(5),av=new DataView(ab);setInterval(()=>{if(rx!==sent&&w
 ws.onmessage=e=>{
   if(typeof e.data==='string')return;
   const t0=new Uint8Array(e.data,0,1)[0];
-  if(t0===0x0F||t0===0x14||t0===0x17)rx=(rx+e.data.byteLength)>>>0;
+  if(t0===0x0F||t0===0x13||t0===0x14||t0===0x17)rx=(rx+e.data.byteLength)>>>0;
   if(t0===0x17){parts.push(new Uint8Array(e.data,2));if(new Uint8Array(e.data,1,1)[0]!==1)return;let n=0;for(const p of parts)n+=p.length;const w=new Uint8Array(n);let o=0;for(const p of parts){w.set(p,o);o+=p.length}parts=[];handle(w.buffer);return}
   handle(e.data);
 };

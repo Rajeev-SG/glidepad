@@ -23,10 +23,11 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var kbps = h264Kbps, lastCongest = 0.0, lastRaise = 0.0
 
     private var timer: DispatchSourceTimer?
-    private var skippedForWindow = 0, lastFrameAt = 0.0
+    private var skippedForWindow = 0, framesSeen = 0, seenSince = 0.0, lastKeyAt = 0.0, lastFrameAt = 0.0
 
     private func applyRate() {
         guard let s = session else { return }
+        if env["GP_DEBUG"] != nil { log("h264 bitrate \(kbps) kbps") }
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: kbps * 1000 as CFNumber)
         // Cap bursts: keyframes may not exceed ~1.5x the average rate over one second.
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: [kbps * 1000 / 8 * 3 / 2, 1] as CFArray)
@@ -101,14 +102,17 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             var key = false, delta = false, full = false
             let subs = conns.values.filter { $0.sub == id && $0.h264 && !$0.closing }
             let adm = subs.map { ($0, $0.videoAdmit(now)) }
-            for (_, a) in adm { switch a { case .key: key = true; case .delta: delta = true; case .skip: full = true } }
+            for (c, a) in adm { switch a { case .key: key = true; case .delta: delta = true; case .skip: if !c.probing { full = true } } }
             if onlyKey && !key { return (false, false, false) }
             if key || delta { for (c, a) in adm where a == .skip { c.needKey = true } } // they miss this frame: resync them on the next keyframe
             return (key, key || delta, full)
         }
-        if decision.windowFull { skippedForWindow += 1 }
+        framesSeen += 1
+        if decision.key { lastKeyAt = now }
+        if decision.windowFull && now - lastKeyAt > 0.8 { skippedForWindow += 1 } // skips while a keyframe drains are expected, not congestion
+        if now - seenSince > 2 { if now - seenSince > 4 || skippedForWindow * 4 < framesSeen { skippedForWindow = 0 }; framesSeen = 0; seenSince = now } // judge congestion per 2 s: a few skips among many frames are bursts, not a slow link
         if kbps < h264Kbps, now - lastCongest > 4, now - lastRaise > 2 { lastRaise = now; kbps = min(h264Kbps, kbps * 115 / 100); applyRate() }
-        if decision.windowFull && skippedForWindow > 20 && now - lastCongest > 2 { // sustained: lower the bitrate 30%
+        if decision.windowFull && skippedForWindow > 20 && skippedForWindow * 4 > framesSeen && now - lastCongest > 2 { // sustained: lower the bitrate 30%
             lastCongest = now; skippedForWindow = 0; kbps = max(600, kbps * 7 / 10); applyRate()
         }
         if !decision.any { return }

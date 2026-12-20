@@ -454,11 +454,16 @@ final class Conn {
     var sendLog: [(end: UInt32, t: Double)] = []
     var mediaQ: [MFrame] = [], queuedBytes = 0
     var maxRate = 0.0, minRTT = 0.1, minRTTAt = 0.0, bucketT = 0.0, bucketBytes = 0, bucketSat = false
+    var probeEnded = 0.0
     var probeUntil = 0.0, probeMin = Double.infinity // ProbeRTT: every 5 s briefly shrink the window so the queue drains and minRTT is the true path RTT, not path + our own queue
     var startup = true, noGrow = 0 // startup: window gain 2 until the delivery rate stops growing
     let chunkSize = 2048
     var inflight: Int { Int(sentBytes &- ackedBytes) }
-    var window: Int { CACurrentMediaTime() < probeUntil ? 8 * 1024 : maxRate > 0 ? max(32 * 1024, Int((startup ? 2.0 : 1.08) * maxRate * (minRTT + 0.010)) + 2048) : 64 * 1024 } // +10 ms: the phone acks on an 8 ms timer, which a lightly loaded path's min RTT sample does not include
+    var baseWindow: Int { maxRate > 0 ? max(32 * 1024, Int((startup ? 2.0 : 1.08) * maxRate * (minRTT + 0.010)) + 2048) : 64 * 1024 } // +10 ms: the phone acks on an 8 ms timer, which a lightly loaded path's min RTT sample does not include
+    /// ProbeRTT only halves the window (never below 8 KB) and is short; skips caused by it must not count as congestion (see `probing`).
+    var window: Int { CACurrentMediaTime() < probeUntil ? max(8 * 1024, baseWindow / 2) : baseWindow }
+    /// True during a ProbeRTT and for 1 s after: the encoder must not read frame skips in this period as a sign of a slow link.
+    var probing: Bool { let n = CACurrentMediaTime(); return n < probeUntil || n < probeEnded + 1.0 }
     var backlog: Int { inflight + queuedBytes }
     var lastKeyAsk = 0.0
     var zoom = false   // landscape typing view: magnified region around the cursor
@@ -634,8 +639,8 @@ final class Conn {
             if rtt < minRTT { minRTT = max(rtt, 0.002) }
             if now < probeUntil { probeMin = min(probeMin, rtt) }
         }
-        if probeUntil > 0, now >= probeUntil, probeMin.isFinite { minRTT = max(probeMin, 0.002); probeMin = .infinity; probeUntil = 0; minRTTAt = now }
-        else if probeUntil == 0, !startup, now - minRTTAt > 5 { probeUntil = now + max(0.6, minRTT * 5); probeMin = .infinity }
+        if probeUntil > 0, now >= probeUntil, probeMin.isFinite { minRTT = max(probeMin, 0.002); probeMin = .infinity; probeUntil = 0; probeEnded = now; minRTTAt = now }
+        else if probeUntil == 0, !startup, now - minRTTAt > 5 { probeUntil = now + max(0.25, minRTT * 3); probeMin = .infinity }
         bucketBytes += d
         if bucketT == 0 { bucketT = now }
         if now - bucketT >= 0.2 {
@@ -963,7 +968,7 @@ extension ScreenThumbs {
                 var f: [UInt8] = [0x13]
                 for v in [Float(b.minX + x), Float(b.minY + y), Float(rw), Float(rh)] { withUnsafeBytes(of: v.bitPattern.littleEndian) { f += $0 } }
                 f += jpeg
-                eventQueue.async { for cn in conns.values where cn.zoom && !cn.closing { cn.sendFrame(0x2, f) } }
+                eventQueue.async { for cn in conns.values where cn.zoom && !cn.closing { cn.enqueueMedia(f, supersede: true) } }
             } catch {}
         }
     }

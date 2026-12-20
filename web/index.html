@@ -572,7 +572,7 @@ function connect() {
     if (typeof d === 'string') { agentMsg(d); return; }
     if (!(d instanceof ArrayBuffer) || d.byteLength < 2) return;
     const t0 = new Uint8Array(d, 0, 1)[0];
-    if (t0 === 0x0F || t0 === 0x14 || t0 === 0x17) rxBytes = (rxBytes + d.byteLength) >>> 0;   // counted for flow-control acks
+    if (t0 === 0x0F || t0 === 0x13 || t0 === 0x14 || t0 === 0x17) rxBytes = (rxBytes + d.byteLength) >>> 0;   // counted for flow-control acks
     if (t0 === 0x17) {                                   // one media message cut into chunks: reassemble, then handle it
       chunkParts.push(new Uint8Array(d, 2));
       if (new Uint8Array(d, 1, 1)[0] !== 1) return;
