@@ -40,10 +40,16 @@ if (A.link) {
   const proxy = net.createServer(c => {
     const u = net.connect(port, '127.0.0.1'); c.pipe(u);
     let free = 0; // earliest time the link is free (ms epoch)
+    const out = []; let pumping = false;
+    const drain = () => {
+      while (out.length && out[0][0] <= Date.now()) { const [, d] = out.shift(); if (!c.destroyed) c.write(d); }
+      if (out.length) setTimeout(drain, Math.max(1, out[0][0] - Date.now())); else pumping = false;
+    };
     u.on('data', d => {
       const now = Date.now(); free = Math.max(free, now) + d.length * 8 / kbps;
       if (free - now > 250) { u.pause(); setTimeout(() => u.resume(), free - now - 150); }
-      setTimeout(() => { if (!c.destroyed) c.write(d); }, free - now + lat);
+      out.push([free + lat, d]); // one FIFO + one timer: separate setTimeouts can fire out of order within a millisecond
+      if (!pumping) { pumping = true; setTimeout(drain, 0); }
     });
     u.on('end', () => setTimeout(() => c.end(), Math.max(free - Date.now(), 0) + lat + 20)); c.on('error', () => u.destroy()); u.on('error', () => c.destroy()); c.on('close', () => u.destroy());
   }).listen(cliPort, '127.0.0.1'); kids.push({ kill() { proxy.close(); } }); // loopback only: the server trusts loopback callers
@@ -85,10 +91,11 @@ const out = {
   decodeMsP50: pct(R.decodeMs, .5), decodeMsP95: pct(R.decodeMs, .95),
   g2gMsP50: pct(R.latMs, .5), g2gMsP95: pct(R.latMs, .95), g2gSamples: R.latMs.length,
   stalls150: R.gaps.filter(g => g > 150).length, stalls300: R.gaps.filter(g => g > 300).length, link: A.link || null, busy: !!A.busy, gapMsP95: pct(R.gaps, .95), gapMsMax: R.gaps.length ? +Math.max(...R.gaps).toFixed(0) : null,
-  serverCpuPct: +(100 * (cpu1 - cpu0) / ((t1 - t0) / 1000)).toFixed(1), err: R.err, display: R.display && { w: R.display.w, h: R.display.h }, dbg: { cal: R.cal, lastV: R.lastV, size: R.size },
+  serverCpuPct: +(100 * (cpu1 - cpu0) / ((t1 - t0) / 1000)).toFixed(1), err: R.err, display: R.display && { w: R.display.w, h: R.display.h }, dbg: { cal: R.cal, lastV: R.lastV, size: R.size, dropQ: R.dropQ, dropK: R.dropK, keys: R.keys, derr: R.derr, log: R.log },
 };
 console.log(JSON.stringify(out));
 if (A.json) writeFileSync(A.json, JSON.stringify(out, null, 2));
 if (!out.frames && !R.frames) console.error(slog.slice(-500));
+if (A.debug) console.error(slog.split('\n').filter(l => l.includes('flow')).filter((_, i) => i % 5 === 0).join('\n'));
 if (dev) { try { await fetch(`http://127.0.0.1:${cport}/json/close/${pageId}`); adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); if (!A.url) adb('reverse', '--remove', `tcp:${cliPort}`); adb('forward', '--remove', `tcp:${cport}`); } catch {} }
 stopAll(); process.exit(0);

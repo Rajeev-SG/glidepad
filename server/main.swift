@@ -448,7 +448,7 @@ final class Conn {
     // chunks and released only while bytes in flight stay under a window of about the bandwidth-delay product, so the pipe never
     // holds more than a few ms of media ahead of an input echo (pong, cursor feed), which are written immediately and so
     // wait behind at most one window, not behind whole frames. Window = 1.25 x best delivery rate x min RTT (BBR-style probe).
-    struct MFrame { var chunks: [[UInt8]]; var idx = 0 }
+    struct MFrame { var chunks: [[UInt8]]; var idx = 0; var kind: UInt8 }
     var flow = false
     var sentBytes: UInt32 = 0, ackedBytes: UInt32 = 0
     var sendLog: [(end: UInt32, t: Double)] = []
@@ -603,9 +603,11 @@ final class Conn {
             var o = 0
             while o < m.count { let e = min(o + chunkSize, m.count); chunks.append([0x17, e == m.count ? 1 : 0] + m[o..<e]); o = e }
         }
-        if supersede { mediaQ.removeAll { $0.idx == 0 }; queuedBytes = mediaQ.reduce(0) { $0 + $1.chunks[$1.idx...].reduce(0) { $0 + $1.count } } }
+        let kind = m[0]
+        // Only a frame of the same kind replaces unstarted frames: a JPEG must never delete queued H.264 deltas (the next delta would reference a lost frame).
+        if supersede { mediaQ.removeAll { $0.idx == 0 && $0.kind == kind }; queuedBytes = mediaQ.reduce(0) { $0 + $1.chunks[$1.idx...].reduce(0) { $0 + $1.count } } }
         queuedBytes += chunks.reduce(0) { $0 + $1.count }
-        mediaQ.append(MFrame(chunks: chunks))
+        mediaQ.append(MFrame(chunks: chunks, kind: kind))
         pump()
     }
     func pump() {

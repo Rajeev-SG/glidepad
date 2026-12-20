@@ -30,15 +30,16 @@ function setupDecoder(sps){
   const hex=n=>n.toString(16).padStart(2,'0');
   dec=new VideoDecoder({output:f=>{const t0=pend.get(f.timestamp);pend.delete(f.timestamp);const dm=performance.now()-t0.t;
     const v=MODE==='thumb'?readTicker(f,f.displayWidth,f.displayHeight):null;
-    R.cal=cal;R.lastV=v;record(t0.t,t0.b,dm,v);f.close()},error:e=>R.err=String(e)});
+    R.cal=cal;R.lastV=v;record(t0.t,t0.b,dm,v);f.close()},error:e=>{R.derr=String(e)+' at recv '+R.recv+' frames '+R.frames+' q '+dec.decodeQueueSize;R.err=R.derr}});
   dec.configure({codec:'avc1.'+hex(sps[1])+hex(sps[2])+hex(sps[3]),optimizeForLatency:true});decCfg=true;
 }
-function onH264(d){R.recv=(R.recv||0)+1;
+function onH264(d){R.recv=(R.recv||0)+1;(R.log=R.log||[]).push([d.byteLength,new Uint8Array(d,6,5).join('.')]);if(R.log.length>6)R.log.shift();
   const u=new Uint8Array(d,6),key=new DataView(d).getUint8(5)===1;
   if(!decCfg){if(!key)return;setupDecoder(u.subarray(4))} // SPS NAL follows first start code
   if(!decCfg||(dec.state!=='configured'))return;
-  if(dec.decodeQueueSize>8){needKey=true;ws.send(new Uint8Array([0x14,1]));return}
-  if(key)needKey=false; else if(needKey)return;
+  if(dec.decodeQueueSize>8){R.dropQ=(R.dropQ||0)+1;needKey=true;ws.send(new Uint8Array([0x14,1]));return}
+  if(key)needKey=false; else if(needKey){R.dropK=(R.dropK||0)+1;return}
+  if(key)R.keys=(R.keys||0)+1;
   const ts=++seq;pend.set(ts,{t:performance.now(),b:d.byteLength});
   dec.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:ts,data:u}));
 }
