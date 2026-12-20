@@ -56,7 +56,7 @@ function onMsg(d) {
 };
 ws.send(new Uint8Array([0x18]));
 let sentAck = 0; const ab = new ArrayBuffer(5), av = new DataView(ab);
-setInterval(() => { if (rxBytes !== sentAck && ws.readyState === 1) { sentAck = rxBytes; av.setUint8(0, 0x15); av.setUint32(1, rxBytes, true); ws.send(ab); } }, 25);
+setInterval(() => { if (rxBytes !== sentAck && ws.readyState === 1) { sentAck = rxBytes; av.setUint8(0, 0x15); av.setUint32(1, rxBytes, true); ws.send(ab); } }, 8);
 function subscribe() {
   if (stream === 'none') return;
   if (stream === 'h264') ws.send(new Uint8Array([0x14, 1]));

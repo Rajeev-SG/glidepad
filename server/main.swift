@@ -458,7 +458,7 @@ final class Conn {
     var startup = true, noGrow = 0 // startup: window gain 2 until the delivery rate stops growing
     let chunkSize = 2048
     var inflight: Int { Int(sentBytes &- ackedBytes) }
-    var window: Int { CACurrentMediaTime() < probeUntil ? 8 * 1024 : maxRate > 0 ? max(16 * 1024, Int((startup ? 2.0 : 1.08) * maxRate * minRTT) + 2048) : 64 * 1024 } // minRTT already includes the phone's <=25 ms ack delay
+    var window: Int { CACurrentMediaTime() < probeUntil ? 8 * 1024 : maxRate > 0 ? max(32 * 1024, Int((startup ? 2.0 : 1.08) * maxRate * (minRTT + 0.010)) + 2048) : 64 * 1024 } // +10 ms: the phone acks on an 8 ms timer, which a lightly loaded path's min RTT sample does not include
     var backlog: Int { inflight + queuedBytes }
     var lastKeyAsk = 0.0
     var zoom = false   // landscape typing view: magnified region around the cursor
