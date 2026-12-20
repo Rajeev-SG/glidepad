@@ -571,11 +571,23 @@ function connect() {
     const d = e.data;
     if (typeof d === 'string') { agentMsg(d); return; }
     if (!(d instanceof ArrayBuffer) || d.byteLength < 2) return;
+    const t0 = new Uint8Array(d, 0, 1)[0];
+    if (t0 === 0x0F || t0 === 0x14 || t0 === 0x17) rxBytes = (rxBytes + d.byteLength) >>> 0;   // counted for flow-control acks
+    if (t0 === 0x17) {                                   // one media message cut into chunks: reassemble, then handle it
+      chunkParts.push(new Uint8Array(d, 2));
+      if (new Uint8Array(d, 1, 1)[0] !== 1) return;
+      let n = 0; for (const p of chunkParts) n += p.length;
+      const whole = new Uint8Array(n); let o = 0; for (const p of chunkParts) { whole.set(p, o); o += p.length; }
+      chunkParts = []; binMsg(whole.buffer); return;
+    }
+    binMsg(d);
+  };
+  function binMsg(d) {
     const v = new DataView(d);
     const ty = v.getUint8(0);
     if (ty === 0x10) { if (d.byteLength >= 13) mmCursor(v.getFloat32(1, LE), v.getFloat32(5, LE), v.getUint32(9, LE)); return; }
-    if (ty === 0x14) { rxFrames++; if (d.byteLength > 6) vidFrame(d); return; }
-    if (ty === 0x0F) { rxFrames++; if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
+    if (ty === 0x14) { if (d.byteLength > 6) vidFrame(d); return; }
+    if (ty === 0x0F) { if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
     if (ty === 0x13) { if (d.byteLength > 17) zFrame(d); return; }
     if (ty === 0x0E) { mmDisplays(d); return; }
     if (v.getUint8(0) === 0x0C) { setMedia(v.getUint8(1) === 1, new TextDecoder().decode(new Uint8Array(d, 2))); return; }
@@ -583,7 +595,7 @@ function connect() {
     if (v.getUint8(0) !== 0x09 || v.getUint32(1, LE) !== pingId) return;
     lastPong = now();
     rttEl.textContent = Math.round(lastPong - pingAt) + ' ms';
-  };
+  }
   s.onclose = () => { if (ws !== s) return; drop(); };
   s.onerror = () => { if (ws === s) drop(); };
 }
@@ -1238,9 +1250,15 @@ let cx = 0, cy = 0, tx = 0, ty = 0, cVis = false, cOn = false, cSnap = true, aVi
 const mmShown = () => land || (S.minimap && !S.mmCollapsed);   // stream + draw active (minimap or landscape preview)
 /* H.264 live screen (0x14). Phones with WebCodecs get the minimap as hardware-encoded video (~60 fps); the rest keep the JPEG
    thumbnails. Frame: 0x14, u32 display, u8 key, Annex B. Decoded frames go through the same gotBmp() path as JPEG bitmaps. */
-/* Frame acks (0x15): tell the Mac how many video/JPEG frames arrived so it can cap frames in flight on a slow link. */
-let rxFrames = 0, ackTimer = 0;
-function ackStart() { clearInterval(ackTimer); rxFrames = 0; ackTimer = setInterval(() => { if (rxFrames && open && ws) { ws.send(new Uint8Array([0x15, Math.min(rxFrames, 255)])); rxFrames = 0; } }, 50); }
+/* Flow control (0x18 announce, 0x15 cumulative media bytes received every 25 ms): the Mac keeps about one bandwidth-delay product of
+   video/JPEG in flight and cuts it into 0x17 chunks, so cursor and pong frames never wait behind a whole frame. */
+let rxBytes = 0, ackedRx = 0, ackTimer = 0, chunkParts = [];
+const ackB = new ArrayBuffer(5), ackV = new DataView(ackB);
+function ackStart() {
+  clearInterval(ackTimer); rxBytes = ackedRx = 0; chunkParts = [];
+  ws.send(new Uint8Array([0x18]));                          // 0x18: I ack media bytes and can reassemble 0x17 chunks
+  ackTimer = setInterval(() => { if (rxBytes !== ackedRx && open && ws) { ackedRx = rxBytes; ackV.setUint8(0, 0x15); ackV.setUint32(1, rxBytes, LE); ws.send(ackB); } }, 25);
+}
 let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0, vidNeedKey = true, vidAskAt = 0;
 /* Lost sync (decoder behind, display mismatch): discard deltas until a keyframe, and ask the Mac for one (re-sending 0x14 does that). */
 function vidResync() {

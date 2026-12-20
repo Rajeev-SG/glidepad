@@ -442,12 +442,24 @@ final class Conn {
     var sub: UInt32 = 0 // display the minimap is watching (0 = none)
     var h264 = false   // phone can decode WebCodecs H.264: minimap comes as video, not JPEG
     var needKey = true // video: skip delta frames until the next keyframe
-    var videoPending = 0, jpegPending = 0
-    var acks = false, inflight = 0, inflightSizes: [Int] = [], inflightBytes = 0 // phone acknowledges frames (0x15): cap frames in flight so a slow link drops frames instead of queueing seconds of them
-    // Video window: ~0.1 s of the throughput the phone is actually acknowledging (floor 20 KB), so it tracks the link instead of
-    // queueing seconds of frames. rateBps is an EWMA of acked bytes/s.
-    var rateBps = 0.0, ackedSince = 0, rateAt = CACurrentMediaTime()
-    var maxInflightBytes: Int { max(20 * 1024, Int(rateBps * 0.1)) }
+    var videoPending = 0, jpegPending = 0 // legacy pages that never announce flow control (0x18)
+
+    // Flow control (phone announces 0x18, then acks cumulative media bytes with 0x15). Media (video, JPEG) is cut into small
+    // chunks and released only while bytes in flight stay under a window of about the bandwidth-delay product, so the pipe never
+    // holds more than a few ms of media ahead of an input echo (pong, cursor feed), which are written immediately and so
+    // wait behind at most one window, not behind whole frames. Window = 1.25 x best delivery rate x min RTT (BBR-style probe).
+    struct MFrame { var chunks: [[UInt8]]; var idx = 0 }
+    var flow = false
+    var sentBytes: UInt32 = 0, ackedBytes: UInt32 = 0
+    var sendLog: [(end: UInt32, t: Double)] = []
+    var mediaQ: [MFrame] = [], queuedBytes = 0
+    var maxRate = 0.0, minRTT = 0.1, minRTTAt = 0.0, bucketT = 0.0, bucketBytes = 0, bucketSat = false
+    var probeUntil = 0.0, probeMin = Double.infinity // ProbeRTT: every 5 s briefly shrink the window so the queue drains and minRTT is the true path RTT, not path + our own queue
+    var startup = true, noGrow = 0 // startup: window gain 2 until the delivery rate stops growing
+    let chunkSize = 2048
+    var inflight: Int { Int(sentBytes &- ackedBytes) }
+    var window: Int { CACurrentMediaTime() < probeUntil ? 8 * 1024 : maxRate > 0 ? max(16 * 1024, Int((startup ? 2.0 : 1.08) * maxRate * minRTT) + 2048) : 64 * 1024 } // minRTT already includes the phone's <=25 ms ack delay
+    var backlog: Int { inflight + queuedBytes }
     var lastKeyAsk = 0.0
     var zoom = false   // landscape typing view: magnified region around the cursor
     var zoomAspect: Float = 4
@@ -582,33 +594,94 @@ final class Conn {
         else { c.send(content: Data(f), completion: completion) }
     }
 
-    /// JPEG thumbnail with backpressure: if two are still unsent the link is the bottleneck, so drop this one and let the next
-    /// capture (forced, even if the screen then stops changing) carry the latest picture. eventQueue only.
+    /// Queue a media message (starts with its own type byte). A newer frame replaces older frames that have not started sending.
+    /// Old pages (no 0x18) get the message written straight out. eventQueue only.
+    func enqueueMedia(_ m: [UInt8], supersede: Bool) {
+        guard flow else { sendFrame(0x2, m, completion: .idempotent); return }
+        var chunks: [[UInt8]] = []
+        if m.count <= chunkSize { chunks = [m] } else {
+            var o = 0
+            while o < m.count { let e = min(o + chunkSize, m.count); chunks.append([0x17, e == m.count ? 1 : 0] + m[o..<e]); o = e }
+        }
+        if supersede { mediaQ.removeAll { $0.idx == 0 }; queuedBytes = mediaQ.reduce(0) { $0 + $1.chunks[$1.idx...].reduce(0) { $0 + $1.count } } }
+        queuedBytes += chunks.reduce(0) { $0 + $1.count }
+        mediaQ.append(MFrame(chunks: chunks))
+        pump()
+    }
+    func pump() {
+        while !mediaQ.isEmpty, !closing, inflight == 0 || inflight < window {
+            let c = mediaQ[0].chunks[mediaQ[0].idx]
+            mediaQ[0].idx += 1
+            if mediaQ[0].idx == mediaQ[0].chunks.count { mediaQ.removeFirst() }
+            queuedBytes -= c.count
+            sentBytes = sentBytes &+ UInt32(c.count)
+            sendLog.append((sentBytes, CACurrentMediaTime()))
+            sendFrame(0x2, c, completion: .idempotent)
+        }
+    }
+    /// 0x15: the phone has received this many media bytes in total.
+    func mediaAck(_ total: UInt32) {
+        let now = CACurrentMediaTime()
+        let d = Int(total &- ackedBytes)
+        guard d > 0, d <= inflight else { return }
+        if inflight >= window / 2 { bucketSat = true }
+        ackedBytes = total
+        var rtt = -1.0
+        while let f = sendLog.first, Int32(bitPattern: f.end &- total) <= 0 { rtt = now - f.t; sendLog.removeFirst() }
+        if rtt > 0 {
+            if rtt < minRTT { minRTT = max(rtt, 0.002) }
+            if now < probeUntil { probeMin = min(probeMin, rtt) }
+        }
+        if probeUntil > 0, now >= probeUntil, probeMin.isFinite { minRTT = max(probeMin, 0.002); probeMin = .infinity; probeUntil = 0; minRTTAt = now }
+        else if probeUntil == 0, !startup, now - minRTTAt > 5 { probeUntil = now + max(0.6, minRTT * 5); probeMin = .infinity }
+        bucketBytes += d
+        if bucketT == 0 { bucketT = now }
+        if now - bucketT >= 0.2 {
+            let rate = Double(bucketBytes) / (now - bucketT)
+            if rate > maxRate * 1.25 { maxRate = rate; noGrow = 0 }
+            else {
+                if startup { if rate > maxRate { maxRate = rate } }
+                else if bucketSat { maxRate = maxRate * 0.8 + rate * 0.2 } // steady state: smooth, not a max filter (which latches on ack-batching noise)
+                if bucketSat { noGrow += 1; if noGrow >= 3 { startup = false } }
+            }
+            bucketBytes = 0; bucketT = now; bucketSat = false
+            if env["GP_DEBUG"] != nil { log("flow rate=\(Int(maxRate/1024))KB/s rtt=\(Int(minRTT*1000))ms win=\(window/1024)KB inflight=\(inflight/1024)KB queued=\(queuedBytes/1024)KB startup=\(startup)") }
+        }
+        pump()
+    }
+
+    /// JPEG thumbnail with backpressure: if the link is full, drop this one and let the next capture (forced, even if the
+    /// screen then stops changing) carry the latest picture. eventQueue only.
     func sendThumb(_ f: [UInt8], display: UInt32) {
-        if jpegPending >= 2 || (acks && inflight >= 2) { screens.forceNext(display); return }
-        jpegPending += 1; if acks { inflight += 1; inflightSizes.append(f.count); inflightBytes += f.count }
+        if flow {
+            if backlog > window { screens.forceNext(display); return }
+            enqueueMedia(f, supersede: true); return
+        }
+        if jpegPending >= 2 { screens.forceNext(display); return }
+        jpegPending += 1
         sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.jpegPending -= 1 } })
     }
 
     /// What the encoder should do for this viewer right now. eventQueue only.
-    /// - key: needs a keyframe (never gated on the window, but only one in flight: re-asked when the pipe has drained or after 1 s)
+    /// - key: needs a keyframe (never gated on the window; re-asked when nothing is queued or in flight, or after 1 s)
     /// - delta: has room
     /// - skip: link is full; the encoder drops the frame BEFORE encoding, so no encoded delta is ever thrown away
     enum VideoAdmit { case key, delta, skip }
     func videoAdmit(_ now: Double) -> VideoAdmit {
         if needKey {
-            if inflightBytes == 0 || now - lastKeyAsk > 1.0 { lastKeyAsk = now; return .key }
+            if (flow ? backlog == 0 : videoPending == 0) || now - lastKeyAsk > 1.0 { lastKeyAsk = now; return .key }
             return .skip
         }
-        if videoPending >= 8 || (acks && inflightBytes > maxInflightBytes) { return .skip }
+        if flow ? backlog > window : videoPending >= 8 { return .skip }
         return .delta
     }
 
     /// Send an encoded H.264 frame. Keyframes always go; deltas go unless this viewer is waiting for a keyframe. eventQueue only.
     func sendVideo(_ f: [UInt8], key: Bool) {
         if key { needKey = false } else if needKey { return }
+        if flow { enqueueMedia(f, supersede: key); return }
         if !key && videoPending >= 16 { needKey = true; return } // safety net: socket stuck, resync on the next keyframe
-        videoPending += 1; if acks { inflight += 1; inflightSizes.append(f.count); inflightBytes += f.count }
+        videoPending += 1
         sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.videoPending -= 1 } })
     }
 
@@ -698,11 +771,8 @@ final class Conn {
         case 0x11 where m.count >= 5:
             sub = u32(1); needKey = true; lastKeyAsk = 0
             if sub != 0 { screens.forceNext(sub); lastCursorSent = .zero; if h264 { h264Streams.requestKey(sub) } }
-        case 0x15 where m.count >= 2:
-            acks = true
-            for _ in 0..<Int(m[1]) { inflight = max(0, inflight - 1); if !inflightSizes.isEmpty { let b = inflightSizes.removeFirst(); inflightBytes -= b; ackedSince += b } }
-            let t = CACurrentMediaTime()
-            if t - rateAt >= 0.25 { rateBps = rateBps * 0.6 + Double(ackedSince) / (t - rateAt) * 0.4; ackedSince = 0; rateAt = t }
+        case 0x18: flow = true
+        case 0x15 where m.count >= 5: if flow { mediaAck(u32(1)) }
         case 0x14 where m.count >= 2:
             h264 = m[1] == 1; needKey = true; lastKeyAsk = 0
             if h264 && sub != 0 { h264Streams.requestKey(sub) }

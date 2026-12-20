@@ -55,9 +55,17 @@ async function decodeJpeg(bytes,jpeg){
     const v=MODE==='thumb'?readTicker(bmp,bmp.width,bmp.height):null;R.cal=cal;R.lastV=v;R.size=[bmp.width,bmp.height];record(t0,bytes,dm,v);bmp.close()}catch(e){R.err=String(e)}
 }
 const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`);ws.binaryType='arraybuffer';
-let started=false,rx=0;setInterval(()=>{if(rx&&ws.readyState===1){ws.send(new Uint8Array([0x15,Math.min(rx,255)]));rx=0}},50);
-ws.onmessage=async e=>{
-  const d=e.data,v=new DataView(d),ty=v.getUint8(0);
+let started=false,rx=0,sent=0,parts=[];ws.onopen=()=>ws.send(new Uint8Array([0x18]));
+const ab=new ArrayBuffer(5),av=new DataView(ab);setInterval(()=>{if(rx!==sent&&ws.readyState===1){sent=rx;av.setUint8(0,0x15);av.setUint32(1,rx,true);ws.send(ab)}},25);
+ws.onmessage=e=>{
+  if(typeof e.data==='string')return;
+  const t0=new Uint8Array(e.data,0,1)[0];
+  if(t0===0x0F||t0===0x14||t0===0x17)rx=(rx+e.data.byteLength)>>>0;
+  if(t0===0x17){parts.push(new Uint8Array(e.data,2));if(new Uint8Array(e.data,1,1)[0]!==1)return;let n=0;for(const p of parts)n+=p.length;const w=new Uint8Array(n);let o=0;for(const p of parts){w.set(p,o);o+=p.length}parts=[];handle(w.buffer);return}
+  handle(e.data);
+};
+async function handle(d){
+  const v=new DataView(d),ty=v.getUint8(0);
   if(ty===0x0E){
     const j=JSON.parse(new TextDecoder().decode(new Uint8Array(d,1)));R.displays=j.displays;
     if(started)return;started=true;
@@ -72,8 +80,7 @@ ws.onmessage=async e=>{
     return;
   }
   if(!started)return;
-  if(ty===0x14){rx++;onH264(d);return}
-  if(ty===0x0F)rx++;
+  if(ty===0x14){onH264(d);return}
   if(MODE==='thumb'&&ty===0x0F&&d.byteLength>5)onFrame(d.byteLength,d.slice(5));
   else if(MODE==='zoom'&&ty===0x13&&d.byteLength>17)onFrame(d.byteLength,d.slice(17));
 };
