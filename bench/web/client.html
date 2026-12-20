@@ -1,0 +1,89 @@
+<!doctype html><meta charset=utf-8><title>glidepad bench client</title>
+<script>
+// Headless stand-in for the phone: subscribes like the real page, decodes frames, reads the ticker for glass-to-glass.
+// Query: mode=thumb|zoom  secs=N  tele=fx,fy (teleport cursor, zoom mode)  codec=jpeg|h264
+const Q=new URLSearchParams(location.search), MODE=Q.get('mode')||'thumb', SECS=+(Q.get('secs')||20), CODEC=Q.get('codec')||'jpeg';
+const R={mode:MODE,codec:CODEC,frames:0,bytes:0,decodeMs:[],latMs:[],gaps:[],done:false,err:null};
+window.R=R;
+const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});
+let cal=null,last=0;
+let lastRead=0;
+function readTicker(img,w,h){
+  if(performance.now()-lastRead<250)return null; // pixel readback is slow on weak devices: sample, don't gate the pipeline
+  lastRead=performance.now();
+  cv.width=w;cv.height=h;cx.drawImage(img,0,0);
+  if(!cal){ // find magenta marker bbox -> origin + scale
+    const d=cx.getImageData(0,0,w,h).data;let x0=1e9,y0=1e9,x1=-1,y1=-1;
+    for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){const i=(y*w+x)*4;if(d[i]>190&&d[i+1]<90&&d[i+2]>190){if(x<x0)x0=x;if(y<y0)y0=y;if(x>x1)x1=x;if(y>y1)y1=y}}
+    if(x1<0||x1-x0<4)return null;const s=(x1-x0+2)/40;cal={x:x0,y:y0,s};
+  }
+  let v=0;for(let i=0;i<16;i++){const px=Math.round(cal.x+(40+i*40+20)*cal.s),py=Math.round(cal.y+20*cal.s);
+    const p=cx.getImageData(px-1,py-1,3,3).data;let a=0;for(let k=0;k<9;k++)a+=p[k*4]+p[k*4+1]+p[k*4+2];v=(v<<1)|(a/27>128?1:0)}
+  return v;
+}
+function record(t0,bytes,decMs,v){
+  const now=performance.now();R.frames++;R.bytes+=bytes;R.decodeMs.push(decMs);if(last)R.gaps.push(now-last);last=now;
+  if(v!==null&&v!==undefined){const l=(((Date.now()+(window.OFFSET||0))&0xffff)-v+65536)&0xffff;if(l<2000)R.latMs.push(l)}
+}
+let needKey=false,dec=null,decCfg=false,pend=new Map(),seq=0,h264in=0;
+function setupDecoder(sps){
+  const hex=n=>n.toString(16).padStart(2,'0');
+  dec=new VideoDecoder({output:f=>{const t0=pend.get(f.timestamp);pend.delete(f.timestamp);const dm=performance.now()-t0.t;
+    const v=MODE==='thumb'?readTicker(f,f.displayWidth,f.displayHeight):null;
+    R.cal=cal;R.lastV=v;record(t0.t,t0.b,dm,v);f.close()},error:e=>{R.derr=String(e)+' at recv '+R.recv+' frames '+R.frames+' q '+dec.decodeQueueSize;R.err=R.derr}});
+  dec.configure({codec:'avc1.'+hex(sps[1])+hex(sps[2])+hex(sps[3]),optimizeForLatency:true});decCfg=true;
+}
+function onH264(d){R.recv=(R.recv||0)+1;(R.log=R.log||[]).push([d.byteLength,new Uint8Array(d,6,5).join('.')]);if(R.log.length>6)R.log.shift();
+  const u=new Uint8Array(d,6),key=new DataView(d).getUint8(5)===1;
+  if(!decCfg){if(!key)return;setupDecoder(u.subarray(4))} // SPS NAL follows first start code
+  if(!decCfg||(dec.state!=='configured'))return;
+  if(dec.decodeQueueSize>8){R.dropQ=(R.dropQ||0)+1;needKey=true;ws.send(new Uint8Array([0x14,1]));return}
+  if(key)needKey=false; else if(needKey){R.dropK=(R.dropK||0)+1;return}
+  if(key)R.keys=(R.keys||0)+1;
+  const ts=++seq;pend.set(ts,{t:performance.now(),b:d.byteLength});
+  dec.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:ts,data:u}));
+}
+let jbusy=false,jpend=null;
+async function onFrame(bytes,jpeg,again){
+  if(!again)R.recv=(R.recv||0)+1;
+  if(jbusy){jpend=[bytes,jpeg];return} // latest wins, like web/index.html
+  jbusy=true;await decodeJpeg(bytes,jpeg);jbusy=false;
+  if(jpend){const p=jpend;jpend=null;onFrame(p[0],p[1],true)}
+}
+async function decodeJpeg(bytes,jpeg){
+  const t0=performance.now();
+  try{const bmp=await createImageBitmap(new Blob([jpeg],{type:'image/jpeg'}));const dm=performance.now()-t0;
+    const v=MODE==='thumb'?readTicker(bmp,bmp.width,bmp.height):null;R.cal=cal;R.lastV=v;R.size=[bmp.width,bmp.height];record(t0,bytes,dm,v);bmp.close()}catch(e){R.err=String(e)}
+}
+const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}${location.pathname.replace(/[^/]*$/,"")}ws`);ws.binaryType='arraybuffer';
+let started=false,rx=0,sent=0,parts=[];ws.onopen=()=>ws.send(new Uint8Array([0x18]));
+const ab=new ArrayBuffer(5),av=new DataView(ab);setInterval(()=>{if(rx!==sent&&ws.readyState===1){sent=rx;av.setUint8(0,0x15);av.setUint32(1,rx,true);ws.send(ab)}},8);
+ws.onmessage=e=>{
+  if(typeof e.data==='string')return;
+  const t0=new Uint8Array(e.data,0,1)[0];
+  if(t0===0x0F||t0===0x13||t0===0x14||t0===0x17)rx=(rx+e.data.byteLength)>>>0;
+  if(t0===0x17){parts.push(new Uint8Array(e.data,2));if(new Uint8Array(e.data,1,1)[0]!==1)return;let n=0;for(const p of parts)n+=p.length;const w=new Uint8Array(n);let o=0;for(const p of parts){w.set(p,o);o+=p.length}parts=[];handle(w.buffer);return}
+  handle(e.data);
+};
+async function handle(d){
+  const v=new DataView(d),ty=v.getUint8(0);
+  if(ty===0x0E){
+    const j=JSON.parse(new TextDecoder().decode(new Uint8Array(d,1)));R.displays=j.displays;
+    if(started)return;started=true;
+    const dsp=j.displays.find(x=>x.main)||j.displays[0],id=dsp.id;R.display=dsp;
+    if(MODE==='zoom'){
+      const tele=(Q.get('tele')||'').split(',').map(Number);
+      if(tele.length===2){const b=new ArrayBuffer(13),dv=new DataView(b);dv.setUint8(0,0x0D);dv.setUint32(1,id,true);dv.setFloat32(5,tele[0],true);dv.setFloat32(9,tele[1],true);ws.send(b)}
+      const b=new ArrayBuffer(6),dv=new DataView(b);dv.setUint8(0,0x12);dv.setUint8(1,1);dv.setFloat32(2,+(Q.get('aspect')||4),true);ws.send(b);
+    }else{if(CODEC==='h264'){ws.send(new Uint8Array([0x14,1]))}const b=new ArrayBuffer(5),dv=new DataView(b);dv.setUint8(0,0x11);dv.setUint32(1,id,true);ws.send(b)}
+    R.start=performance.now();
+    setTimeout(()=>{R.done=true;ws.close()},SECS*1000);
+    return;
+  }
+  if(!started)return;
+  if(ty===0x14){onH264(d);return}
+  if(MODE==='thumb'&&ty===0x0F&&d.byteLength>5)onFrame(d.byteLength,d.slice(5));
+  else if(MODE==='zoom'&&ty===0x13&&d.byteLength>17)onFrame(d.byteLength,d.slice(17));
+};
+ws.onerror=()=>R.err='ws error';
+</script>

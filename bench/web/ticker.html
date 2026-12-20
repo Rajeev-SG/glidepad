@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><title>glidepad bench ticker</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}#m{position:absolute;left:0;top:0;width:40px;height:40px;background:#f0f}
+.c{position:absolute;top:0;width:40px;height:40px;background:#000}#t{position:absolute;left:0;top:44px;color:#0f0;font:20px monospace}</style>
+<canvas id=bz width=720 height=360 style='position:absolute;left:0;top:90px;display:none'></canvas><div id=m></div><div id=t></div>
+<script>
+// 16 cells = low 16 bits of Date.now() (ms), MSB first. White = 1. Cells start at x=40, stride 40.
+const cells=[];for(let i=0;i<16;i++){const d=document.createElement('div');d.className='c';d.style.left=(40+i*40)+'px';document.body.appendChild(d);cells.push(d)}
+const t=document.getElementById('t');
+function tick(){const v=Date.now()&0xffff;for(let i=0;i<16;i++)cells[i].style.background=(v>>(15-i))&1?'#fff':'#000';t.textContent=v;requestAnimationFrame(tick)}
+const bz=document.getElementById('bz');
+if(location.search.includes('busy')){ // desktop-like churn: scrolling text rows + moving coloured blocks, so the encoder has real work
+  bz.style.display='block';const g=bz.getContext('2d');let f=0;
+  (function paint(){f++;g.fillStyle='#223';g.fillRect(0,0,720,360);
+    for(let r=0;r<18;r++){g.fillStyle='#ddd';for(let x=0;x<40;x++){const w=4+((x*7+r*13+f)%9)*2;g.fillRect(10+x*17,10+r*19,w,8)}}
+    for(let i=0;i<14;i++){g.fillStyle=`hsl(${(i*14+f*2)%200} 80% 55%)`;g.fillRect((f*(3+i)+i*50)%660,(i*37+f*2)%300,60,40)}
+    requestAnimationFrame(paint)})();
+}
+tick();
+</script>

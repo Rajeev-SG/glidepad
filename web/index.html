@@ -565,15 +565,28 @@ function connect() {
   ws = s;
   s.onopen = () => {
     if (ws !== s) return;
-    open = true; retry = 0; setDot('ok'); lastPong = now(); ping(); updateMeta(); renderMedia(); mmSync(); zSync();
+    open = true; retry = 0; setDot('ok'); ackStart(); lastPong = now(); ping(); updateMeta(); renderMedia(); mmSync(); zSync();
   };
   s.onmessage = e => {
     const d = e.data;
     if (typeof d === 'string') { agentMsg(d); return; }
     if (!(d instanceof ArrayBuffer) || d.byteLength < 2) return;
+    const t0 = new Uint8Array(d, 0, 1)[0];
+    if (t0 === 0x0F || t0 === 0x13 || t0 === 0x14 || t0 === 0x17) rxBytes = (rxBytes + d.byteLength) >>> 0;   // counted for flow-control acks
+    if (t0 === 0x17) {                                   // one media message cut into chunks: reassemble, then handle it
+      chunkParts.push(new Uint8Array(d, 2));
+      if (new Uint8Array(d, 1, 1)[0] !== 1) return;
+      let n = 0; for (const p of chunkParts) n += p.length;
+      const whole = new Uint8Array(n); let o = 0; for (const p of chunkParts) { whole.set(p, o); o += p.length; }
+      chunkParts = []; binMsg(whole.buffer); return;
+    }
+    binMsg(d);
+  };
+  function binMsg(d) {
     const v = new DataView(d);
     const ty = v.getUint8(0);
     if (ty === 0x10) { if (d.byteLength >= 13) mmCursor(v.getFloat32(1, LE), v.getFloat32(5, LE), v.getUint32(9, LE)); return; }
+    if (ty === 0x14) { if (d.byteLength > 6) vidFrame(d); return; }
     if (ty === 0x0F) { if (d.byteLength > 5) mmFrame(v.getUint32(1, LE), d); return; }
     if (ty === 0x13) { if (d.byteLength > 17) zFrame(d); return; }
     if (ty === 0x0E) { mmDisplays(d); return; }
@@ -582,12 +595,12 @@ function connect() {
     if (v.getUint8(0) !== 0x09 || v.getUint32(1, LE) !== pingId) return;
     lastPong = now();
     rttEl.textContent = Math.round(lastPong - pingAt) + ' ms';
-  };
+  }
   s.onclose = () => { if (ws !== s) return; drop(); };
   s.onerror = () => { if (ws === s) drop(); };
 }
 function drop() {
-  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false;
+  const s = ws; ws = null; open = false; mediaActive = false; renderMedia(); mmSubId = 0; zSent = false; vidSent = false; vidReset(); clearInterval(ackTimer);
   pmx = pmy = psx = psy = 0;
   if (s) { s.onopen = s.onclose = s.onerror = s.onmessage = null; try { s.close(); } catch (_) {} }
   setDot(''); rttEl.textContent = '—'; updateMeta();
@@ -1235,9 +1248,55 @@ let cx = 0, cy = 0, tx = 0, ty = 0, cVis = false, cOn = false, cSnap = true, aVi
     ax = 0, ay = 0, aAng = 0, mmRaf = 0, mmLastT = 0;
 
 const mmShown = () => land || (S.minimap && !S.mmCollapsed);   // stream + draw active (minimap or landscape preview)
+/* H.264 live screen (0x14). Phones with WebCodecs get the minimap as hardware-encoded video (~60 fps); the rest keep the JPEG
+   thumbnails. Frame: 0x14, u32 display, u8 key, Annex B. Decoded frames go through the same gotBmp() path as JPEG bitmaps. */
+/* Flow control (0x18 announce, 0x15 cumulative media bytes received every 8 ms): the Mac keeps about one bandwidth-delay product of
+   video/JPEG in flight and cuts it into 0x17 chunks, so cursor and pong frames never wait behind a whole frame. */
+let rxBytes = 0, ackedRx = 0, ackTimer = 0, chunkParts = [];
+const ackB = new ArrayBuffer(5), ackV = new DataView(ackB);
+function ackStart() {
+  clearInterval(ackTimer); rxBytes = ackedRx = 0; chunkParts = [];
+  ws.send(new Uint8Array([0x18]));                          // 0x18: I ack media bytes and can reassemble 0x17 chunks
+  ackTimer = setInterval(() => { if (rxBytes !== ackedRx && open && ws) { ackedRx = rxBytes; ackV.setUint8(0, 0x15); ackV.setUint32(1, rxBytes, LE); ws.send(ackB); } }, 8);
+}
+let vidOk = false, vidSent = false, vidDec = null, vidSps = '', vidSeq = 0, vidNeedKey = true, vidAskAt = 0;
+/* Lost sync (decoder behind, display mismatch): discard deltas until a keyframe, and ask the Mac for one (re-sending 0x14 does that). */
+function vidResync() {
+  vidNeedKey = true;
+  const t = now();
+  if (open && ws && t - vidAskAt > 400) { vidAskAt = t; ws.send(new Uint8Array([0x14, 1])); }
+}
+(function vidProbe() {
+  if (!window.VideoDecoder || !window.EncodedVideoChunk || /[?&]jpeg=1/.test(location.search)) return;
+  VideoDecoder.isConfigSupported({ codec: 'avc1.42001f', optimizeForLatency: true }).then(r => { if (r && r.supported) { vidOk = true; if (open) mmSync(); } }).catch(() => {});
+})();
+function vidReset() { vidNeedKey = true; if (vidDec && vidDec.state !== 'closed') try { vidDec.close(); } catch (_) {} vidDec = null; vidSps = ''; }
+function vidFail() {                    // decoder broke: tell the Mac to send JPEG instead
+  vidReset(); vidOk = false;
+  if (open && ws) { ws.send(new Uint8Array([0x14, 0])); mmSubId = 0; vidSent = false; mmSync(); }
+}
+function vidFrame(buf) {
+  if (!mmShown() || selI < 0) { vidResync(); return; }
+  const id = new DataView(buf).getUint32(1, LE);
+  if (id !== D[selI].id) { vidResync(); return; }
+  const key = new DataView(buf).getUint8(5) === 1, u = new Uint8Array(buf, 6);
+  if (key) {
+    const sps = Array.from(u.subarray(5, 8)).map(b => b.toString(16).padStart(2, '0')).join('');
+    if (!vidDec || sps !== vidSps) {
+      vidReset(); vidSps = sps;
+      vidDec = new VideoDecoder({ output: f => { gotBmp(id, f); }, error: () => vidFail() });
+      vidDec.configure({ codec: 'avc1.' + sps, optimizeForLatency: true });
+    }
+    vidNeedKey = false;
+  } else if (vidNeedKey) return;               // no valid reference yet: never decode (and show) a delta on top of nothing
+  if (!vidDec || vidDec.state !== 'configured') return;
+  if (vidDec.decodeQueueSize > 6) { vidResync(); return; }   // behind: drop this and everything until the next keyframe
+  try { vidDec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ++vidSeq, data: u })); } catch (_) { vidFail(); }
+}
 function mmSync() {
   if (!open) { mmSubId = 0; return; }
   const id = mmShown() && !document.hidden && selI >= 0 ? D[selI].id : 0;
+  if (vidOk && !vidSent) { ws.send(new Uint8Array([0x14, 1])); vidSent = true; vidNeedKey = true; }
   if (id === mmSubId) return;
   subV.setUint32(1, id, LE); ws.send(subB); mmSubId = id;
   if (id) armFrameTimer(); else { clearTimeout(frameTimer); frameTimer = 0; }

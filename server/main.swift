@@ -440,6 +440,32 @@ final class Conn {
     var closed = false
     var closing = false // close frame queued; ignore further input
     var sub: UInt32 = 0 // display the minimap is watching (0 = none)
+    var h264 = false   // phone can decode WebCodecs H.264: minimap comes as video, not JPEG
+    var needKey = true // video: skip delta frames until the next keyframe
+    var videoPending = 0, jpegPending = 0 // legacy pages that never announce flow control (0x18)
+
+    // Flow control (phone announces 0x18, then acks cumulative media bytes with 0x15). Media (video, JPEG) is cut into small
+    // chunks and released only while bytes in flight stay under a window of about the bandwidth-delay product, so the pipe never
+    // holds more than a few ms of media ahead of an input echo (pong, cursor feed), which are written immediately and so
+    // wait behind at most one window, not behind whole frames. Window = 1.25 x best delivery rate x min RTT (BBR-style probe).
+    struct MFrame { var chunks: [[UInt8]]; var idx = 0; var kind: UInt8 }
+    var flow = false
+    var sentBytes: UInt32 = 0, ackedBytes: UInt32 = 0
+    var sendLog: [(end: UInt32, t: Double)] = []
+    var mediaQ: [MFrame] = [], queuedBytes = 0
+    var maxRate = 0.0, minRTT = 0.1, minRTTAt = 0.0, bucketT = 0.0, bucketBytes = 0, bucketSat = false
+    var probeEnded = 0.0
+    var probeUntil = 0.0, probeMin = Double.infinity // ProbeRTT: every 5 s briefly shrink the window so the queue drains and minRTT is the true path RTT, not path + our own queue
+    var startup = true, noGrow = 0 // startup: window gain 2 until the delivery rate stops growing
+    let chunkSize = 2048
+    var inflight: Int { Int(sentBytes &- ackedBytes) }
+    var baseWindow: Int { maxRate > 0 ? max(32 * 1024, Int((startup ? 2.0 : 1.08) * maxRate * (minRTT + 0.010)) + 2048) : 64 * 1024 } // +10 ms: the phone acks on an 8 ms timer, which a lightly loaded path's min RTT sample does not include
+    /// ProbeRTT only halves the window (never below 8 KB) and is short; skips caused by it must not count as congestion (see `probing`).
+    var window: Int { CACurrentMediaTime() < probeUntil ? max(8 * 1024, baseWindow / 2) : baseWindow }
+    /// True during a ProbeRTT and for 1 s after: the encoder must not read frame skips in this period as a sign of a slow link.
+    var probing: Bool { let n = CACurrentMediaTime(); return n < probeUntil || n < probeEnded + 1.0 }
+    var backlog: Int { inflight + queuedBytes }
+    var lastKeyAsk = 0.0
     var zoom = false   // landscape typing view: magnified region around the cursor
     var zoomAspect: Float = 4
     let maxMessage = 1 << 20
@@ -562,7 +588,7 @@ final class Conn {
     }
 
     // MARK WebSocket
-    func sendFrame(_ opcode: UInt8, _ payload: [UInt8], thenClose: Bool = false) {
+    func sendFrame(_ opcode: UInt8, _ payload: [UInt8], thenClose: Bool = false, completion: NWConnection.SendCompletion = .idempotent) {
         var f: [UInt8] = [0x80 | opcode]
         let n = payload.count
         if n < 126 { f.append(UInt8(n)) }
@@ -570,7 +596,100 @@ final class Conn {
         else { f.append(127); for s in stride(from: 56, through: 0, by: -8) { f.append(UInt8((UInt64(n) >> UInt64(s)) & 0xFF)) } }
         f += payload
         if thenClose { closing = true; sendAndClose(Data(f)) }
-        else { c.send(content: Data(f), completion: .idempotent) }
+        else { c.send(content: Data(f), completion: completion) }
+    }
+
+    /// Queue a media message (starts with its own type byte). A newer frame replaces older frames that have not started sending.
+    /// Old pages (no 0x18) get the message written straight out. eventQueue only.
+    func enqueueMedia(_ m: [UInt8], supersede: Bool) {
+        guard flow else { sendFrame(0x2, m, completion: .idempotent); return }
+        var chunks: [[UInt8]] = []
+        if m.count <= chunkSize { chunks = [m] } else {
+            var o = 0
+            while o < m.count { let e = min(o + chunkSize, m.count); chunks.append([0x17, e == m.count ? 1 : 0] + m[o..<e]); o = e }
+        }
+        let kind = m[0]
+        // Only a frame of the same kind replaces unstarted frames: a JPEG must never delete queued H.264 deltas (the next delta would reference a lost frame).
+        if supersede { mediaQ.removeAll { $0.idx == 0 && $0.kind == kind }; queuedBytes = mediaQ.reduce(0) { $0 + $1.chunks[$1.idx...].reduce(0) { $0 + $1.count } } }
+        queuedBytes += chunks.reduce(0) { $0 + $1.count }
+        mediaQ.append(MFrame(chunks: chunks, kind: kind))
+        pump()
+    }
+    func pump() {
+        while !mediaQ.isEmpty, !closing, inflight == 0 || inflight < window {
+            let c = mediaQ[0].chunks[mediaQ[0].idx]
+            mediaQ[0].idx += 1
+            if mediaQ[0].idx == mediaQ[0].chunks.count { mediaQ.removeFirst() }
+            queuedBytes -= c.count
+            sentBytes = sentBytes &+ UInt32(c.count)
+            sendLog.append((sentBytes, CACurrentMediaTime()))
+            sendFrame(0x2, c, completion: .idempotent)
+        }
+    }
+    /// 0x15: the phone has received this many media bytes in total.
+    func mediaAck(_ total: UInt32) {
+        let now = CACurrentMediaTime()
+        let d = Int(total &- ackedBytes)
+        guard d > 0, d <= inflight else { return }
+        if inflight >= window / 2 { bucketSat = true }
+        ackedBytes = total
+        var rtt = -1.0
+        while let f = sendLog.first, Int32(bitPattern: f.end &- total) <= 0 { rtt = now - f.t; sendLog.removeFirst() }
+        if rtt > 0 {
+            if rtt < minRTT { minRTT = max(rtt, 0.002) }
+            if now < probeUntil { probeMin = min(probeMin, rtt) }
+        }
+        if probeUntil > 0, now >= probeUntil, probeMin.isFinite { minRTT = max(probeMin, 0.002); probeMin = .infinity; probeUntil = 0; probeEnded = now; minRTTAt = now }
+        else if probeUntil == 0, !startup, now - minRTTAt > 5 { probeUntil = now + max(0.25, minRTT * 3); probeMin = .infinity }
+        bucketBytes += d
+        if bucketT == 0 { bucketT = now }
+        if now - bucketT >= 0.2 {
+            let rate = Double(bucketBytes) / (now - bucketT)
+            if rate > maxRate * 1.25 { maxRate = rate; noGrow = 0 }
+            else {
+                if startup { if rate > maxRate { maxRate = rate } }
+                else if bucketSat { maxRate = maxRate * 0.8 + rate * 0.2 } // steady state: smooth, not a max filter (which latches on ack-batching noise)
+                if bucketSat { noGrow += 1; if noGrow >= 3 { startup = false } }
+            }
+            bucketBytes = 0; bucketT = now; bucketSat = false
+            if env["GP_DEBUG"] != nil { log("flow rate=\(Int(maxRate/1024))KB/s rtt=\(Int(minRTT*1000))ms win=\(window/1024)KB inflight=\(inflight/1024)KB queued=\(queuedBytes/1024)KB startup=\(startup)") }
+        }
+        pump()
+    }
+
+    /// JPEG thumbnail with backpressure: if the link is full, drop this one and let the next capture (forced, even if the
+    /// screen then stops changing) carry the latest picture. eventQueue only.
+    func sendThumb(_ f: [UInt8], display: UInt32) {
+        if flow {
+            if backlog > window { screens.forceNext(display); return }
+            enqueueMedia(f, supersede: true); return
+        }
+        if jpegPending >= 2 { screens.forceNext(display); return }
+        jpegPending += 1
+        sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.jpegPending -= 1 } })
+    }
+
+    /// What the encoder should do for this viewer right now. eventQueue only.
+    /// - key: needs a keyframe (never gated on the window; re-asked when nothing is queued or in flight, or after 1 s)
+    /// - delta: has room
+    /// - skip: link is full; the encoder drops the frame BEFORE encoding, so no encoded delta is ever thrown away
+    enum VideoAdmit { case key, delta, skip }
+    func videoAdmit(_ now: Double) -> VideoAdmit {
+        if needKey {
+            if (flow ? backlog == 0 : videoPending == 0) || now - lastKeyAsk > 1.0 { lastKeyAsk = now; return .key }
+            return .skip
+        }
+        if flow ? backlog > window : videoPending >= 8 { return .skip }
+        return .delta
+    }
+
+    /// Send an encoded H.264 frame. Keyframes always go; deltas go unless this viewer is waiting for a keyframe. eventQueue only.
+    func sendVideo(_ f: [UInt8], key: Bool) {
+        if key { needKey = false } else if needKey { return }
+        if flow { enqueueMedia(f, supersede: key); return }
+        if !key && videoPending >= 16 { needKey = true; return } // safety net: socket stuck, resync on the next keyframe
+        videoPending += 1
+        sendFrame(0x2, f, completion: .contentProcessed { [self] _ in eventQueue.async { self.videoPending -= 1 } })
     }
 
     func processWS() {
@@ -657,8 +776,13 @@ final class Conn {
         case 0x09 where m.count >= 5: sendFrame(0x2, Array(m[0..<5]))
         case 0x0B where m.count >= 2: postMediaKey(m[1])
         case 0x11 where m.count >= 5:
-            sub = u32(1)
-            if sub != 0 { screens.forceNext(sub); lastCursorSent = .zero }
+            sub = u32(1); needKey = true; lastKeyAsk = 0
+            if sub != 0 { screens.forceNext(sub); lastCursorSent = .zero; if h264 { h264Streams.requestKey(sub) } }
+        case 0x18: flow = true
+        case 0x15 where m.count >= 5: if flow { mediaAck(u32(1)) }
+        case 0x14 where m.count >= 2:
+            h264 = m[1] == 1; needKey = true; lastKeyAsk = 0
+            if h264 && sub != 0 { h264Streams.requestKey(sub) }
         case 0x12 where m.count >= 2:
             zoom = m[1] == 1
             if m.count >= 6 { let a = f32(2); if a.isFinite { zoomAspect = min(max(a, 1), 12) } }
@@ -705,6 +829,7 @@ func refreshDisplayList() {
         for c in conns.values where c.isWS && !c.closing { c.sendFrame(0x2, f) }
     }
     screens.invalidate()
+    h264Streams.restartAll()
 }
 
 /// Cursor feed for subscribed minimaps, ~30 Hz, only when it moved.
@@ -727,10 +852,14 @@ cursorTimer.resume()
 
 /// Low-fps JPEG thumbnails of only the displays someone is watching (ScreenCaptureKit, cursor not drawn:
 /// the phone draws the live cursor itself, and our glow window is excluded).
+let thumbMs = Int(env["THUMB_MS"] ?? "") ?? 33        // timer period
+let thumbEvery = Int(env["THUMB_EVERY"] ?? "") ?? 1    // capture every Nth tick
+let thumbW = Double(env["THUMB_W"] ?? "") ?? 1280
+let thumbQ = Double(env["THUMB_Q"] ?? "") ?? 0.6
 final class ScreenThumbs: @unchecked Sendable {
     private let q = DispatchQueue(label: "touchpad.thumbs", qos: .utility)
     private var content: SCShareableContent?, contentAt = Date.distantPast
-    private var inFlight = Set<UInt32>(), last: [UInt32: Data] = [:]
+    private var inFlight = Set<UInt32>(), last: [UInt32: Data] = [:], unchangedStreak: [UInt32: Int] = [:]
     private var warned = false
 
     func invalidate() { q.async { self.content = nil } }
@@ -748,14 +877,22 @@ final class ScreenThumbs: @unchecked Sendable {
 
     func start() {
         let t = DispatchSource.makeTimerSource(queue: q)
-        t.schedule(deadline: .now() + 0.5, repeating: .milliseconds(150), leeway: .milliseconds(30))
+        t.schedule(deadline: .now() + 0.5, repeating: .milliseconds(thumbMs), leeway: .milliseconds(max(thumbMs / 5, 2)))
         t.setEventHandler { [self] in
             tick += 1
             let (wanted, zoomWanted) = eventQueue.sync {
-                (Set(conns.values.compactMap { $0.sub == 0 ? nil : $0.sub }), conns.values.contains { $0.zoom && !$0.closing })
+                (Set(conns.values.compactMap { $0.sub == 0 || $0.h264 ? nil : $0.sub }), conns.values.contains { $0.zoom && !$0.closing })
             }
+            let vid = eventQueue.sync { Set(conns.values.compactMap { $0.sub != 0 && $0.h264 && !$0.closing ? $0.sub : nil }) }
+            if tick % 6 == 0 || !vid.isEmpty { h264Streams.update(wanted: vid) { try await self.shareable() } }
             if zoomWanted && !zoomInFlight { zoomInFlight = true; captureZoom() } // ~6 fps
-            if tick % 2 == 0 { for id in wanted where !inFlight.contains(id) { inFlight.insert(id); capture(id) } } // ~3 fps
+            if tick % thumbEvery == 0 {
+                for id in wanted where !inFlight.contains(id) {
+                    // Idle screen: poll at ~1/6 rate until something changes, then snap back to full rate.
+                    if unchangedStreak[id, default: 0] >= 8 && tick % 6 != 0 { continue }
+                    inFlight.insert(id); capture(id)
+                }
+            }
         }
         t.resume()
         objc_setAssociatedObject(self, "t", t, .OBJC_ASSOCIATION_RETAIN)
@@ -775,22 +912,25 @@ final class ScreenThumbs: @unchecked Sendable {
                 let mine = c.windows.filter { $0.owningApplication?.processID == getpid() }
                 let filter = SCContentFilter(display: d, excludingWindows: mine)
                 let cfg = SCStreamConfiguration()
-                let w = 1440.0, h = (w * Double(d.height) / Double(max(d.width, 1))).rounded()
+                let w = thumbW, h = (w * Double(d.height) / Double(max(d.width, 1))).rounded()
                 cfg.width = Int(w); cfg.height = Int(h)
                 cfg.showsCursor = false
                 cfg.captureResolution = .nominal
                 let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
                 let out = NSMutableData()
                 guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return }
-                CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
+                CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: thumbQ] as CFDictionary)
                 guard CGImageDestinationFinalize(dst) else { return }
                 let jpeg = out as Data
-                let changed: Bool = q.sync { if self.last[id] == jpeg { return false }; self.last[id] = jpeg; return true }
+                let changed: Bool = q.sync {
+                    if self.last[id] == jpeg { self.unchangedStreak[id, default: 0] += 1; return false }
+                    self.last[id] = jpeg; self.unchangedStreak[id] = 0; return true
+                }
                 guard changed else { return }
                 var f = [UInt8](repeating: 0, count: 5); f[0] = 0x0F
                 withUnsafeBytes(of: id.littleEndian) { f.replaceSubrange(1..<5, with: $0) }
                 f += jpeg
-                eventQueue.async { for cn in conns.values where cn.sub == id && !cn.closing { cn.sendFrame(0x2, f) } }
+                eventQueue.async { for cn in conns.values where cn.sub == id && !cn.h264 && !cn.closing { cn.sendThumb(f, display: id) } }
             } catch {
                 q.async { if !self.warned { self.warned = true; log("Screen capture unavailable (grant Screen Recording): \(error.localizedDescription)") } }
             }
@@ -828,7 +968,7 @@ extension ScreenThumbs {
                 var f: [UInt8] = [0x13]
                 for v in [Float(b.minX + x), Float(b.minY + y), Float(rw), Float(rh)] { withUnsafeBytes(of: v.bitPattern.littleEndian) { f += $0 } }
                 f += jpeg
-                eventQueue.async { for cn in conns.values where cn.zoom && !cn.closing { cn.sendFrame(0x2, f) } }
+                eventQueue.async { for cn in conns.values where cn.zoom && !cn.closing { cn.enqueueMedia(f, supersede: true) } }
             } catch {}
         }
     }
