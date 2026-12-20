@@ -148,13 +148,14 @@ macOS ties Accessibility and Screen Recording grants to the binary's code signat
    SIGN_ID="Glidepad Dev"
    ```
 
-Grant the permissions once more after the first signed build. Later rebuilds keep them.
+Grant the permissions once more after the first signed build. Later rebuilds keep them. `build.sh` finds `Glidepad Dev` by itself and stops with an error rather than build without it.
 
 ### Configuration (`local.env` or environment)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SIGN_ID` | (none: ad-hoc) | Code-signing identity used by `build.sh` |
+| `SIGN_ID` | `Glidepad Dev` if present | Code-signing identity used by `build.sh`. With none, the build stops |
+| `ALLOW_ADHOC` | (unset) | `1` allows an ad-hoc build that loses permissions (CI only) |
 | `BUNDLE_ID` | `dev.glidepad.server` | Signing identifier |
 | `LABEL` | `dev.glidepad` | LaunchAgent label |
 | `BIN` | `bin/glidepad-server` | Output binary |

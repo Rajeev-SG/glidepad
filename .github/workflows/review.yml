@@ -13,3 +13,5 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Build server, test agent sidecar, parse web app
         run: ./review.sh
+        env:
+          ALLOW_ADHOC: 1
