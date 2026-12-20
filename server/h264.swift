@@ -35,21 +35,18 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 
     init(_ id: UInt32) { displayID = id; q = DispatchQueue(label: "touchpad.h264.\(id)", qos: .userInteractive) }
 
-    func start(_ c: SCShareableContent) async throws {
-        guard let d = c.displays.first(where: { $0.displayID == displayID }) else { throw NSError(domain: "h264", code: 1) }
-        let w = h264Width & ~1, h = Int((Double(w) * Double(d.height) / Double(max(d.width, 1))).rounded()) & ~1
-        let mine = c.windows.filter { $0.owningApplication?.processID == getpid() }
-        let cfg = SCStreamConfiguration()
-        cfg.width = w; cfg.height = h
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(h264Fps))
-        cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        cfg.queueDepth = 3
-        cfg.showsCursor = false
+    /// The encoder follows the size of the pictures ScreenCaptureKit actually delivers (AirPlay and mirrored displays can hand back
+    /// a different size than asked for): a new size means a new session, hence a new SPS and a forced keyframe. Queue q only.
+    private var sessionW = 0, sessionH = 0
+    private func ensureSession(_ pb: CVPixelBuffer) -> VTCompressionSession? {
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+        if let s = session, w == sessionW, h == sessionH { return s }
+        if let old = session { VTCompressionSessionInvalidate(old); session = nil }
         var s: VTCompressionSession?
         let spec = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true] as CFDictionary
         guard VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: kCMVideoCodecType_H264,
                                          encoderSpecification: spec, imageBufferAttributes: nil, compressedDataAllocator: nil,
-                                         outputCallback: nil, refcon: nil, compressionSessionOut: &s) == noErr, let s else { throw NSError(domain: "h264", code: 2) }
+                                         outputCallback: nil, refcon: nil, compressionSessionOut: &s) == noErr, let s else { return nil }
         func set(_ k: CFString, _ v: CFTypeRef) { VTSessionSetProperty(s, key: k, value: v) }
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_ProfileLevel, env["H264_PROFILE"] == "main" ? kVTProfileLevel_H264_Main_AutoLevel : kVTProfileLevel_H264_Baseline_AutoLevel)
@@ -59,13 +56,26 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 10 as CFNumber)
         set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         VTCompressionSessionPrepareToEncodeFrames(s)
-        session = s; applyRate()
-        do {
-            let st = SCStream(filter: SCContentFilter(display: d, excludingWindows: mine), configuration: cfg, delegate: self)
-            try st.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
-            try await st.startCapture()
-            stream = st
-        } catch { VTCompressionSessionInvalidate(s); session = nil; throw error }
+        session = s; sessionW = w; sessionH = h; forceKey = true
+        applyRate()
+        if env["GP_DEBUG"] != nil { log("h264 session \(w)x\(h) display \(displayID)") }
+        return s
+    }
+
+    func start(_ c: SCShareableContent) async throws {
+        guard let d = c.displays.first(where: { $0.displayID == displayID }) else { throw NSError(domain: "h264", code: 1, userInfo: [NSLocalizedDescriptionKey: "display \(displayID) not in ScreenCaptureKit"]) }
+        let w = h264Width & ~1, h = Int((Double(w) * Double(d.height) / Double(max(d.width, 1))).rounded()) & ~1
+        let mine = c.windows.filter { $0.owningApplication?.processID == getpid() }
+        let cfg = SCStreamConfiguration()
+        cfg.width = w; cfg.height = h
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(h264Fps))
+        cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        cfg.queueDepth = 3
+        cfg.showsCursor = false
+        let st = SCStream(filter: SCContentFilter(display: d, excludingWindows: mine), configuration: cfg, delegate: self)
+        try st.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
+        try await st.startCapture()
+        stream = st
         let t = DispatchSource.makeTimerSource(queue: q)
         t.schedule(deadline: .now() + 0.25, repeating: .milliseconds(250))
         t.setEventHandler { [self] in if let b = lastBuf, CACurrentMediaTime() - lastFrameAt > 0.2 { encode(b, onlyKey: true) } } // static screen: still serve keyframe requests
@@ -73,6 +83,7 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
 
     func stop() {
+        stopped = true
         let st = stream; stream = nil
         timer?.cancel(); timer = nil
         q.async { if let s = self.session { VTCompressionSessionInvalidate(s) }; self.session = nil; self.lastBuf = nil }
@@ -93,8 +104,8 @@ final class H264Stream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         encode(pb)
     }
 
-    private func encode(_ pb: CVPixelBuffer, onlyKey: Bool = false) {
-        guard let s = session else { return }
+    func encode(_ pb: CVPixelBuffer, onlyKey: Bool = false) { // internal: bench/synth-h264.swift drives it with synthetic frames
+        guard !stopped, let s = ensureSession(pb) else { return }
         let now = CACurrentMediaTime()
         // Ask every viewer of this display: keyframe, delta or skip. Skip the frame before encoding when nobody has room.
         let id = displayID
@@ -169,7 +180,7 @@ final class H264Streams: @unchecked Sendable {
     private var active: [UInt32: H264Stream] = [:], starting = Set<UInt32>(), warned = false
     private var failures: [UInt32: (n: Int, retryAt: Double)] = [:]
 
-    func update(wanted: Set<UInt32>, content: @escaping () async throws -> SCShareableContent) {
+    func update(wanted: Set<UInt32>, content: @escaping (_ fresh: Bool) async throws -> SCShareableContent) {
         lock.lock(); defer { lock.unlock() }
         for (id, s) in active where !wanted.contains(id) { s.stop(); active[id] = nil }
         failures = failures.filter { wanted.contains($0.key) }
@@ -180,7 +191,8 @@ final class H264Streams: @unchecked Sendable {
                 let s = H264Stream(id)
                 s.onStop = { [weak self, weak s] in self?.lock.withLock { if self?.active[id] === s { self?.active[id] = nil } } }
                 do {
-                    try await s.start(try await content())
+                    do { try await s.start(try await content(false)) }
+                    catch let e as NSError where e.domain == "h264" && e.code == 1 { try await s.start(try await content(true)) } // display missing from the cached list (AirPlay just connected?): ask again, uncached
                     lock.withLock { active[id] = s; starting.remove(id); failures[id] = nil }
                 } catch {
                     s.stop()
@@ -197,6 +209,8 @@ final class H264Streams: @unchecked Sendable {
     }
     /// Display arrangement or resolution changed: drop every stream; update() restarts them at the new size.
     func restartAll() { lock.lock(); let all = active; active = [:]; failures = [:]; lock.unlock(); for (_, s) in all { s.stop() } }
+    /// True when H.264 for this display keeps failing (not in ScreenCaptureKit, encoder refused): its viewers get JPEG instead of nothing.
+    func unavailable(_ id: UInt32) -> Bool { lock.lock(); defer { lock.unlock() }; return active[id] == nil && (failures[id]?.n ?? 0) >= 1 }
     func requestKey(_ id: UInt32) { lock.lock(); let s = active[id]; lock.unlock(); s?.requestKey() }
 }
 let h264Streams = H264Streams()

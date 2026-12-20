@@ -397,7 +397,7 @@ Set `PORT=…` in `local.env` and run `./install.sh` again. It rewrites the Laun
 server/main.swift   the Mac server (input, HTTP/WebSocket, capture, halo)
 server/agent.swift  opt-in voice-agent host (spawns the sidecar, performs its actions)
 agent/              the sidecar (Python, stdlib only) and its tests
-review.sh           build + sidecar tests + page script parse
+review.sh           build + sidecar tests + display-switch test (bench/display-switch.sh) + page script parse
 web/index.html      the whole phone app
 web/manifest.webmanifest, web/icon.svg
 build.sh            swiftc + codesign
