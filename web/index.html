@@ -336,7 +336,8 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radiu
 (function () {
   var r = document.documentElement, s = {};
   try { s = JSON.parse(localStorage.getItem('touchpad.settings.v1') || '{}'); } catch (_) {}
-  if (innerWidth > innerHeight && innerHeight <= 500) r.classList.add('land');
+  var touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;   // phones and tablets
+  if (innerWidth > innerHeight && (innerHeight <= 500 || touch)) r.classList.add('land');
   if (s.lefty) r.classList.add('lefty');
   if (s.pointMode) r.classList.add('point');
 })();
@@ -1634,16 +1635,17 @@ $('bar').addEventListener('touchmove', stop, { passive: false });
 ['railL', 'railR', 'seg', 'pvName', 'zoom'].forEach(id => $(id).addEventListener('touchmove', stop, { passive: false }));
 
 /* ---------------- landscape: layout switch ----------------
-   Landscape = wider than tall and short (a phone on its side). While the keyboard is up (and just after it
+   Landscape = wider than tall, and either short (a phone on its side) or a touch screen (a tablet). While the keyboard is up (and just after it
    closes) the viewport height lies, so the layout stays put unless the device itself rotates. */
+const TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);   // tablets get the landscape view too
 let modeHold = 0, orientEvt = false;
 function calcLand() {
   if (kbOpen || R.classList.contains('agcomp') || now() < modeHold) {   // soft keyboard up: the short viewport must not read as landscape
     if (!orientEvt) return land;
     const so = screen.orientation;
-    if (so && so.type) return so.type.indexOf('landscape') === 0 && Math.min(screen.width, screen.height) <= 500;
+    if (so && so.type) return so.type.indexOf('landscape') === 0 && (Math.min(screen.width, screen.height) <= 500 || TOUCH);
   }
-  return window.innerWidth > window.innerHeight && window.innerHeight <= 500;
+  return window.innerWidth > window.innerHeight && (window.innerHeight <= 500 || TOUCH);
 }
 function applyMode() {
   const l = calcLand(); orientEvt = false;
